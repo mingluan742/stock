@@ -1092,18 +1092,6 @@ export struct TradeView {
 
   // ===== 贷款面板 =====
 
-  /**
-   * 周转资金卡右侧的入口文案。
-   * 困难档禁止借款，但仍保留「还款」入口 —— 从存档恢复到一半的局里可能还留着债，
-   * 一刀切藏掉会让玩家看着负债数字却无处可还。
-   */
-  loanEntryText(): string {
-    if (this.diff.loanAllowed) {
-      return '借款 / 还款 ›';
-    }
-    return this.debtText !== '0.00' ? '仅可还款 ›' : '不可用';
-  }
-
   openLoan(): void {
     // 困难档仍然放他进面板：只能看到「不可用」提示和还款入口。
     // 直接把卡片藏起来会让人以为界面出 bug 了。
@@ -2140,36 +2128,39 @@ export struct TradeView {
         }
 
         // 资金卡（周转小金库）
-        Row() {
-          Column() {
-            Text('周转资金')
-              .fontSize(AppConfig.FS_BODY)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(AppConfig.COLOR_TEXT)
-            Text(this.diff.loanAllowed
-              ? `可借额度 ${this.loanAvailText} · 年化 ${Math.round(this.diff.annualRate * 100)}% 复利`
-              : `${this.diff.name}难度不开放借款，只能用自有资金`)
+        // 禁止借款的档位（困难）整张卡不渲染：既没有借款入口，也不留还款入口。
+        // 这一档从一开始就没有周转负债，多一个"仅可还款"只会让人困惑。
+        if (this.diff.loanAllowed) {
+          Row() {
+            Column() {
+              Text('周转资金')
+                .fontSize(AppConfig.FS_BODY)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(AppConfig.COLOR_TEXT)
+              Text(`可借额度 ${this.loanAvailText} · 年化 ${Math.round(this.diff.annualRate * 100)}% 复利`)
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
+                .margin({ top: 2 })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Blank()
+            Text('借款 / 还款 ›')
               .fontSize(AppConfig.FS_CAPTION)
-              .fontColor(this.diff.loanAllowed ? AppConfig.GRAY_TERTIARY : AppConfig.DEBT)
-              .margin({ top: 2 })
+              .fontColor(AppConfig.LIGHT_ACCENT)
+              .padding({ left: 10, right: 6, top: 8, bottom: 8 })
+              .onClick(() => {
+                this.openLoan();
+              })
           }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-          Blank()
-          Text(this.loanEntryText())
-            .fontSize(AppConfig.FS_CAPTION)
-            .fontColor(this.diff.loanAllowed ? AppConfig.LIGHT_ACCENT : AppConfig.GRAY_TERTIARY)
-            .padding({ left: 10, right: 6, top: 8, bottom: 8 })
-            .onClick(() => {
-              this.openLoan();
-            })
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .margin({ top: 10 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .border({ width: 1, color: AppConfig.LINE })
+            .border({ width: 1, color: AppConfig.LINE })
         }
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-        .margin({ top: 10 })
-        .backgroundColor(AppConfig.LIGHT_CARD)
-        .borderRadius(AppConfig.RADIUS_LG)
-        .border({ width: 1, color: AppConfig.LINE })
 
         Text('这是模拟游戏，不构成任何投资建议。')
           .fontSize(AppConfig.FS_CAPTION)
