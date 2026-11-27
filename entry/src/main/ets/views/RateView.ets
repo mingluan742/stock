@@ -364,7 +364,7 @@ export struct RateView {
     const plotW: number = w - padL - padR;
     const plotH: number = h - padT - padB;
 
-    c.strokeStyle = '#E6E9EF';
+    c.strokeStyle = AppConfig.LINE;
     c.lineWidth = 1;
     for (let i = 0; i <= 3; i++) {
       const gy: number = padT + (plotH * i) / 3;
@@ -452,7 +452,7 @@ export struct RateView {
         // 顶栏
         Row() {
           Text('‹')
-            .fontSize(26)
+            .fontSize(AppConfig.FS_DISPLAY)
             .fontColor(AppConfig.COLOR_SUB)
             .width(26)
             .textAlign(TextAlign.Center)
@@ -460,13 +460,13 @@ export struct RateView {
               this.onBack();
             })
           Text('汇率走势')
-            .fontSize(18)
+            .fontSize(AppConfig.FS_NUM)
             .fontWeight(FontWeight.Bold)
             .fontColor(AppConfig.COLOR_TEXT)
             .margin({ left: 4 })
           Blank()
           Text('欧洲央行数据')
-            .fontSize(10)
+            .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.COLOR_SUB)
         }
         .width('100%')
@@ -478,17 +478,17 @@ export struct RateView {
             ForEach(RateService.BASES, (code: string) => {
               Column() {
                 Text(code)
-                  .fontSize(13)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontWeight(this.base === code ? FontWeight.Bold : FontWeight.Normal)
-                  .fontColor(this.base === code ? '#12141A' : '#4A4F58')
+                  .fontColor(this.base === code ? AppConfig.COLOR_TEXT : AppConfig.GRAY_SECONDARY)
                 Text('CNY')
-                  .fontSize(8)
-                  .fontColor(this.base === code ? '#12141A' : '#9AA0A9')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(this.base === code ? AppConfig.COLOR_TEXT : AppConfig.GRAY_TERTIARY)
                   .margin({ top: 1 })
               }
               .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-              .backgroundColor(this.base === code ? AppConfig.COLOR_ACCENT : '#EAEDF3')
-              .borderRadius(10)
+              .backgroundColor(this.base === code ? AppConfig.COLOR_ACCENT : AppConfig.LINE)
+              .borderRadius(AppConfig.RADIUS_MD)
               .onClick(() => {
                 this.switchBase(code);
               })
@@ -505,49 +505,49 @@ export struct RateView {
         Row({ space: 8 }) {
           ForEach(QUICK, (q: QuickRange) => {
             Text(q.label)
-              .fontSize(11)
-              .fontColor(this.activeDays === q.days ? '#12141A' : '#7A808B')
-              .backgroundColor(this.activeDays === q.days ? '#B7791F' : '#1E222A')
-              .borderRadius(8)
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(this.activeDays === q.days ? AppConfig.COLOR_TEXT : AppConfig.GRAY_SECONDARY)
+              .backgroundColor(this.activeDays === q.days ? AppConfig.LIGHT_ACCENT : AppConfig.COLOR_TEXT)
+              .borderRadius(AppConfig.RADIUS_SM)
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .onClick(() => {
                 this.setRange(q.days);
               })
           }, (q: QuickRange) => q.label)
-          Blank()
         }
         .width('100%')
+        .justifyContent(FlexAlign.Start)
         .padding({ left: 16, right: 16 })
         .margin({ top: 10 })
 
         // 自选起止日
         Row() {
           Text(this.startText)
-            .fontSize(11)
+            .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.COLOR_TEXT)
             .padding({ left: 10, right: 10, top: 7, bottom: 7 })
-            .backgroundColor('#1E222A')
-            .borderRadius(8)
+            .backgroundColor(AppConfig.COLOR_TEXT)
+            .borderRadius(AppConfig.RADIUS_SM)
             .onClick(() => {
               this.openPicker(true);
             })
           Text('→')
-            .fontSize(11)
-            .fontColor('#9AA0A9')
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(AppConfig.GRAY_TERTIARY)
             .margin({ left: 8, right: 8 })
           Text(this.endText)
-            .fontSize(11)
+            .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.COLOR_TEXT)
             .padding({ left: 10, right: 10, top: 7, bottom: 7 })
-            .backgroundColor('#1E222A')
-            .borderRadius(8)
+            .backgroundColor(AppConfig.COLOR_TEXT)
+            .borderRadius(AppConfig.RADIUS_SM)
             .onClick(() => {
               this.openPicker(false);
             })
           Blank()
           Text(this.countText)
-            .fontSize(10)
-            .fontColor('#9AA0A9')
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(AppConfig.GRAY_TERTIARY)
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
@@ -557,11 +557,11 @@ export struct RateView {
         Row() {
           Column() {
             Text(this.rateText)
-              .fontSize(34)
+              .fontSize(AppConfig.FS_DISPLAY)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.up ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
             Text(`${this.base} / CNY　${this.changeText}`)
-              .fontSize(12)
+              .fontSize(AppConfig.FS_BODY)
               .fontColor(this.up ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
               .margin({ top: 3 })
           }
@@ -571,11 +571,11 @@ export struct RateView {
 
           Column() {
             Text(`波动率 ${this.volText}`)
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
             Text('数据不加修饰')
-              .fontSize(9)
-              .fontColor('#5C626D')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_SECONDARY)
               .margin({ top: 4 })
           }
           .alignItems(HorizontalAlign.End)
@@ -588,9 +588,9 @@ export struct RateView {
           Canvas(this.ctx)
             .width('100%')
             .height(200)
-            .backgroundColor('#FFFFFF')
-            .borderRadius(12)
-            .border({ width: 1, color: '#E9EBF0' })
+            .backgroundColor(AppConfig.LIGHT_CARD)
+            .borderRadius(AppConfig.RADIUS_MD)
+            .border({ width: 1, color: AppConfig.LINE })
             .onReady(() => {
               this.drawChart();
             })
@@ -602,7 +602,7 @@ export struct RateView {
                 .height(24)
                 .color(AppConfig.LIGHT_GOLD_LINE)
               Text('正在拉取真实汇率…')
-                .fontSize(10)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.COLOR_SUB)
                 .margin({ top: 8 })
             }
@@ -610,21 +610,21 @@ export struct RateView {
             .height('100%')
             .justifyContent(FlexAlign.Center)
             .backgroundColor('rgba(21,24,33,0.86)')
-            .borderRadius(12)
+            .borderRadius(AppConfig.RADIUS_MD)
           }
 
           if (!this.loading && this.errorText !== '') {
             Column() {
               Text(this.errorText)
-                .fontSize(11)
-                .fontColor('#E64545')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.COLOR_UP)
                 .textAlign(TextAlign.Center)
                 .padding({ left: 20, right: 20 })
               Button('重试')
                 .height(32)
-                .fontSize(12)
+                .fontSize(AppConfig.FS_BODY)
                 .margin({ top: 10 })
-                .backgroundColor('#EFF1F5')
+                .backgroundColor(AppConfig.BTN_NEUTRAL)
                 .fontColor(AppConfig.LIGHT_ACCENT)
                 .onClick(() => {
                   this.load();
@@ -634,7 +634,7 @@ export struct RateView {
             .height('100%')
             .justifyContent(FlexAlign.Center)
             .backgroundColor('rgba(21,24,33,0.92)')
-            .borderRadius(12)
+            .borderRadius(AppConfig.RADIUS_MD)
           }
         }
         .width('100%')
@@ -645,10 +645,10 @@ export struct RateView {
         Row() {
           Column() {
             Text('期初')
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
             Text(this.openText)
-              .fontSize(13)
+              .fontSize(AppConfig.FS_BODY)
               .fontColor(AppConfig.COLOR_TEXT)
               .margin({ top: 4 })
           }
@@ -657,10 +657,10 @@ export struct RateView {
 
           Column() {
             Text('期末')
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
             Text(this.closeText)
-              .fontSize(13)
+              .fontSize(AppConfig.FS_BODY)
               .fontColor(AppConfig.COLOR_TEXT)
               .margin({ top: 4 })
           }
@@ -669,10 +669,10 @@ export struct RateView {
 
           Column() {
             Text('最高')
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
             Text(this.highText)
-              .fontSize(12)
+              .fontSize(AppConfig.FS_BODY)
               .fontColor(AppConfig.COLOR_TEXT)
               .margin({ top: 4 })
           }
@@ -681,10 +681,10 @@ export struct RateView {
 
           Column() {
             Text('最低')
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
             Text(this.lowText)
-              .fontSize(12)
+              .fontSize(AppConfig.FS_BODY)
               .fontColor(AppConfig.COLOR_TEXT)
               .margin({ top: 4 })
           }
@@ -698,16 +698,16 @@ export struct RateView {
         Column() {
           Row() {
             Text('模拟交易')
-              .fontSize(13)
+              .fontSize(AppConfig.FS_BODY)
               .fontWeight(FontWeight.Medium)
               .fontColor(AppConfig.COLOR_TEXT)
             Text('虚拟资金 · 不涉及真实交易')
-              .fontSize(9)
-              .fontColor('#9AA0A9')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
               .margin({ left: 8 })
             Blank()
             Text(`净资产 ${this.fmtMoney(this.netValue())}`)
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
           }
           .width('100%')
@@ -715,12 +715,12 @@ export struct RateView {
           Row() {
             Column() {
               Text(`现金 ${this.fmtMoney(this.tradeCash)}`)
-                .fontSize(9)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
               Text(this.sharesLabel())
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(this.tradeShares > 0 ? AppConfig.COLOR_UP
-                  : (this.tradeShares < 0 ? AppConfig.COLOR_DOWN : '#9AA0A9'))
+                  : (this.tradeShares < 0 ? AppConfig.COLOR_DOWN : AppConfig.GRAY_TERTIARY))
                 .margin({ top: 2 })
             }
             .alignItems(HorizontalAlign.Start)
@@ -728,11 +728,11 @@ export struct RateView {
 
             Column() {
               Text(`浮动盈亏 ${this.pnlLabel()}`)
-                .fontSize(10)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(this.pnlValue() >= 0 ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
               Text(this.tradeAvg > 0 ? `成本 ${this.fmtRate(this.tradeAvg)}` : '点击下方按钮开仓')
-                .fontSize(9)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
                 .margin({ top: 2 })
             }
             .alignItems(HorizontalAlign.End)
@@ -743,14 +743,14 @@ export struct RateView {
 
           Row() {
             Text('¥')
-              .fontSize(12)
-              .fontColor('#7A808B')
+              .fontSize(AppConfig.FS_BODY)
+              .fontColor(AppConfig.GRAY_SECONDARY)
               .margin({ left: 8 })
             TextInput({ text: this.amountText })
               .type(InputType.Number)
               .layoutWeight(1)
               .height(34)
-              .fontSize(14)
+              .fontSize(AppConfig.FS_BODY)
               .fontColor(AppConfig.COLOR_TEXT)
               .backgroundColor(Color.Transparent)
               .onChange((v: string) => {
@@ -758,10 +758,10 @@ export struct RateView {
                 this.tradeTip = '';
               })
             Text('MAX')
-              .fontSize(9)
-              .fontColor('#2E9E5B')
-              .backgroundColor('#E4F4EA')
-              .borderRadius(6)
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.COLOR_DOWN)
+              .backgroundColor(AppConfig.DOWN_BG)
+              .borderRadius(AppConfig.RADIUS_SM)
               .padding({ left: 8, right: 8, top: 5, bottom: 5 })
               .margin({ right: 4 })
               .onClick(() => {
@@ -771,13 +771,13 @@ export struct RateView {
           .width('100%')
           .height(36)
           .margin({ top: 8 })
-          .backgroundColor('#F4F6F9')
-          .borderRadius(10)
+          .backgroundColor(AppConfig.FILL)
+          .borderRadius(AppConfig.RADIUS_MD)
 
           if (this.tradeTip !== '') {
             Text(this.tradeTip)
-              .fontSize(10)
-              .fontColor('#E64545')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.COLOR_UP)
               .margin({ top: 6 })
           }
 
@@ -785,20 +785,20 @@ export struct RateView {
             Button('▲ 买入 · 看涨')
               .layoutWeight(1)
               .height(44)
-              .fontSize(14)
-              .backgroundColor('#BFE8D2')
-              .fontColor('#1F6B45')
-              .borderRadius(12)
+              .fontSize(AppConfig.FS_BODY)
+              .backgroundColor(AppConfig.DOWN_SOFT)
+              .fontColor(AppConfig.DOWN_TEXT)
+              .borderRadius(AppConfig.RADIUS_MD)
               .onClick(() => {
                 this.buyRate();
               })
             Button('▼ 卖出 · 看跌')
               .layoutWeight(1)
               .height(44)
-              .fontSize(14)
-              .backgroundColor('#F7D9E1')
-              .fontColor('#A63D5C')
-              .borderRadius(12)
+              .fontSize(AppConfig.FS_BODY)
+              .backgroundColor(AppConfig.UP_SOFT)
+              .fontColor(AppConfig.UP_TEXT)
+              .borderRadius(AppConfig.RADIUS_MD)
               .onClick(() => {
                 this.sellRate();
               })
@@ -808,11 +808,11 @@ export struct RateView {
 
           Row() {
             Text('相同方向重复操作可加仓，反方向操作会先平掉旧仓')
-              .fontSize(8)
-              .fontColor('#B4B9C0')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
             Blank()
             Text('一键平仓')
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_ACCENT)
               .padding({ top: 6, bottom: 2, left: 8 })
               .onClick(() => {
@@ -825,14 +825,14 @@ export struct RateView {
         .width('100%')
         .padding(12)
         .margin({ left: 16, right: 16, top: 12 })
-        .backgroundColor('#FFFFFF')
-        .borderRadius(16)
-        .border({ width: 1, color: '#E9EBF0' })
+        .backgroundColor(AppConfig.LIGHT_CARD)
+        .borderRadius(AppConfig.RADIUS_LG)
+        .border({ width: 1, color: AppConfig.LINE })
         .alignItems(HorizontalAlign.Start)
 
         Text('数据来自欧洲央行每日参考汇率，仅含交易日，周末与部分节假日无数据。')
-          .fontSize(9)
-          .fontColor('#5C626D')
+          .fontSize(AppConfig.FS_CAPTION)
+          .fontColor(AppConfig.GRAY_SECONDARY)
           .width('100%')
           .textAlign(TextAlign.Center)
           .padding({ left: 24, right: 24, bottom: 20 })
@@ -851,7 +851,7 @@ export struct RateView {
           Column() {
             Row() {
               Text('取消')
-                .fontSize(13)
+                .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.COLOR_SUB)
                 .padding(8)
                 .onClick(() => {
@@ -859,12 +859,12 @@ export struct RateView {
                 })
               Blank()
               Text(this.pickerIsStart ? '选择开始日期' : '选择结束日期')
-                .fontSize(14)
+                .fontSize(AppConfig.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(AppConfig.COLOR_TEXT)
               Blank()
               Text('确定')
-                .fontSize(13)
+                .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.LIGHT_ACCENT)
                 .padding(8)
                 .onClick(() => {
@@ -875,8 +875,8 @@ export struct RateView {
 
             if (this.pickTip !== '') {
               Text(this.pickTip)
-                .fontSize(10)
-                .fontColor('#E64545')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.COLOR_UP)
                 .width('100%')
                 .margin({ top: 4 })
             }
@@ -893,8 +893,8 @@ export struct RateView {
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 10, bottom: 16 })
-          .backgroundColor('#FFFFFF')
-          .borderRadius({ topLeft: 20, topRight: 20 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius({ topLeft: AppConfig.RADIUS_LG, topRight: AppConfig.RADIUS_LG })
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')

@@ -1,5 +1,6 @@
 import { AppConfig } from '../config/AppConfig';
 import { AchievementContext, AchievementDef, AchievementItem } from '../models/Achievement';
+import { DifficultyService } from './DifficultyService';
 
 /** 跨局累计统计 */
 export interface AchievementStats {
@@ -219,7 +220,9 @@ export class AchievementService {
   }
 
   private evaluate(id: string, c: AchievementContext): boolean {
-    const init: number = AppConfig.INIT_CASH;
+    // 成就阈值必须跟随本局本金：否则硬核档（20 万）赢到 30 万也拿不到「第一个百万」，
+    // 而休闲档（100 万）轻飘飘就触发了 —— 两头都不合理
+    const init: number = DifficultyService.get().initCash;
     if (id === 'first-buy') {
       return c.buyCount >= 1;
     }

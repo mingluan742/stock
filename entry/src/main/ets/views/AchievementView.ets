@@ -38,10 +38,10 @@ export struct AchievementView {
   /** 稀有度对应描边色 */
   tierLine(tier: number): string {
     if (tier === 2) {
-      return '#E3C88A';
+      return AppConfig.COLOR_ACCENT;
     }
     if (tier === 1) {
-      return '#EEE3CC';
+      return AppConfig.LIGHT_GOLD_LINE;
     }
     return AppConfig.LIGHT_LINE;
   }
@@ -51,21 +51,21 @@ export struct AchievementView {
       // 顶栏
       Row() {
         Text('‹')
-          .fontSize(26)
-          .fontColor('#5A606B')
+          .fontSize(AppConfig.FS_DISPLAY)
+          .fontColor(AppConfig.GRAY_SECONDARY)
           .width(26)
           .textAlign(TextAlign.Center)
           .onClick(() => {
             this.onBack();
           })
         Text('成就')
-          .fontSize(20)
+          .fontSize(AppConfig.FS_NUM)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppConfig.LIGHT_TEXT)
           .margin({ left: 4 })
         Blank()
         Text(`${this.unlockedCount} / ${this.totalCount}`)
-          .fontSize(12)
+          .fontSize(AppConfig.FS_BODY)
           .fontColor(AppConfig.LIGHT_ACCENT)
       }
       .width('100%')
@@ -74,11 +74,11 @@ export struct AchievementView {
       // 进度
       Progress({ value: this.unlockedCount, total: this.totalCount, type: ProgressType.Linear })
         .color(AppConfig.LIGHT_ACCENT)
-        .backgroundColor('#EBEDF2')
+        .backgroundColor(AppConfig.LINE)
         .height(6)
         .width('100%')
         .margin({ left: 20, right: 20, top: 12 })
-        .borderRadius(3)
+        .borderRadius(AppConfig.RADIUS_SM)
 
       // 跨局统计
       Row() {
@@ -90,8 +90,8 @@ export struct AchievementView {
       .padding({ left: 20, right: 20, top: 14 })
 
       Text('未解锁的成就只显示名字，具体条件在达成后揭晓')
-        .fontSize(10)
-        .fontColor('#A6ABB4')
+        .fontSize(AppConfig.FS_CAPTION)
+        .fontColor(AppConfig.GRAY_TERTIARY)
         .width('100%')
         .padding({ left: 20, right: 20, top: 10 })
 
@@ -102,37 +102,37 @@ export struct AchievementView {
             Column() {
               Row() {
                 Text(item.icon)
-                  .fontSize(20)
-                  .fontColor(item.unlocked ? AppConfig.LIGHT_ACCENT : '#C3C7CE')
+                  .fontSize(AppConfig.FS_NUM)
+                  .fontColor(item.unlocked ? AppConfig.LIGHT_ACCENT : AppConfig.GRAY_TERTIARY)
                 Blank()
                 if (item.tier === 2 && item.unlocked) {
                   Text('传说')
-                    .fontSize(9)
+                    .fontSize(AppConfig.FS_CAPTION)
                     .fontColor(AppConfig.LIGHT_ACCENT)
                     .backgroundColor(AppConfig.LIGHT_GOLD_BG)
-                    .borderRadius(4)
+                    .borderRadius(AppConfig.RADIUS_SM)
                     .padding({ left: 5, right: 5, top: 1, bottom: 1 })
                 } else if (item.tier === 1 && item.unlocked) {
                   Text('稀有')
-                    .fontSize(9)
-                    .fontColor('#9A8A66')
-                    .backgroundColor('#FBF7EF')
-                    .borderRadius(4)
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.GRAY_SECONDARY)
+                    .backgroundColor(AppConfig.LIGHT_GOLD_BG)
+                    .borderRadius(AppConfig.RADIUS_SM)
                     .padding({ left: 5, right: 5, top: 1, bottom: 1 })
                 }
               }
               .width('100%')
 
               Text(item.name)
-                .fontSize(14)
+                .fontSize(AppConfig.FS_BODY)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(item.unlocked ? AppConfig.LIGHT_TEXT : '#9AA0AA')
+                .fontColor(item.unlocked ? AppConfig.LIGHT_TEXT : AppConfig.GRAY_TERTIARY)
                 .margin({ top: 8 })
                 .width('100%')
 
               Text(item.unlocked ? item.desc : '？？？　条件未公开')
-                .fontSize(10)
-                .fontColor(item.unlocked ? AppConfig.LIGHT_SUB : '#B0B5BD')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(item.unlocked ? AppConfig.LIGHT_SUB : AppConfig.GRAY_TERTIARY)
                 .lineHeight(15)
                 .maxLines(2)
                 .margin({ top: 4 })
@@ -142,9 +142,9 @@ export struct AchievementView {
             .height(116)
             .alignItems(HorizontalAlign.Start)
             .padding(12)
-            .backgroundColor(item.unlocked ? AppConfig.LIGHT_CARD : '#F1F2F5')
-            .borderRadius(14)
-            .border({ width: 1, color: item.unlocked ? this.tierLine(item.tier) : '#E9EBF0' })
+            .backgroundColor(item.unlocked ? AppConfig.LIGHT_CARD : AppConfig.FILL)
+            .borderRadius(AppConfig.RADIUS_MD)
+            .border({ width: 1, color: item.unlocked ? this.tierLine(item.tier) : AppConfig.LINE })
           }
         }, (item: AchievementItem) => item.id)
       }
@@ -157,8 +157,8 @@ export struct AchievementView {
       .scrollBar(BarState.Off)
 
       Text('成就与对局统计保存在本机，卸载应用后清空')
-        .fontSize(10)
-        .fontColor('#A6ABB4')
+        .fontSize(AppConfig.FS_CAPTION)
+        .fontColor(AppConfig.GRAY_TERTIARY)
         .margin({ bottom: 24 })
     }
     .width('100%')
@@ -170,11 +170,11 @@ export struct AchievementView {
   statBlock(label: string, value: string) {
     Column() {
       Text(value)
-        .fontSize(16)
+        .fontSize(AppConfig.FS_BODY)
         .fontWeight(FontWeight.Medium)
         .fontColor(AppConfig.LIGHT_TEXT)
       Text(label)
-        .fontSize(10)
+        .fontSize(AppConfig.FS_CAPTION)
         .fontColor(AppConfig.LIGHT_SUB)
         .margin({ top: 3 })
     }

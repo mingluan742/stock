@@ -2,19 +2,19 @@ import { AppConfig } from '../config/AppConfig';
 import { AppContext } from '../core/AppContext';
 import { Result } from '../core/Result';
 import { SaveService, SaveSnapshot } from '../core/SaveService';
+import { PriceChart } from '../components/PriceChart';
+import { SimpleChart } from '../components/SimpleChart';
 import { LiveRandomMarket } from '../services/RandomScenarioService';
 import { Account } from '../models/Account';
 import { AchievementContext, AchievementDef } from '../models/Achievement';
 import { KLine } from '../models/KLine';
 import { ScenarioData, StockSpec } from '../models/Scenario';
 import { ScenarioEvent } from '../models/ScenarioEvent';
+import { DIFF_NORMAL, DifficultyConfig, difficultyAt } from '../models/Difficulty';
+import { DifficultyService } from '../services/DifficultyService';
 
-/** 图表最多同时显示的样本数（超出后向左滚动） */
-const MAX_POINTS: number = 60;
-/** K线视口显示的蜡烛根数 */
-const CANDLE_POINTS: number = 42;
-/** 每个"交易日"的播放间隔（毫秒）：400ms 为基准，0.75 倍速 ≈ 533ms */
-const TICK_MS: number = 533;
+/** 杠杆刻度标签（必须在 1~MAX_LEVERAGE 之间，用于按真实比例排布） */
+const LEVERAGE_TICKS: number[] = [1, 10, 20, 30, 40, 50];
 
 /** 持仓总览行数据（随机盘多标的） */
 interface HoldingRow {
@@ -48,11 +48,19 @@ export struct TradeView {
   @Prop scenarioId: string = AppConfig.DEFAULT_SCENARIO;
   /** 是否从存档继续 */
   @Prop resume: boolean = false;
+  /**
+   * 本局难度序号（0 休闲 / 1 标准 / 2 硬核）。
+   * 只作为**入参**使用：在载入剧本前同步给 DifficultyService，
+   * 之后账户、利息、强平线统一从 TradingService 读，不在这里重复计算。
+   */
+  @Prop difficulty: number = DIFF_NORMAL;
   /** 返回上一级（由 App 页注入） */
   onBack: () => void = () => {};
   /** 查看结算复盘（由 App 页注入） */
   onFinish: () => void = () => {};
   @State scenarioName: string = '加载中…';
+  /** 本局难度参数（节奏 / 杠杆上限 / 强平线都从这里读） */
+  @State diff: DifficultyConfig = difficultyAt(DIFF_NORMAL);
   /** 多标的：股票清单与选中 id（随机盘） */
   @State stockTabs: StockSpec[] = [];
   @State activeStockId: string = '';
@@ -121,8 +129,8 @@ export struct TradeView {
   private currentPrice: number = 0;
   private lastRatio: number = 0;
   private timerId: number = -1;
-  private settings: RenderingContextSettings = new RenderingContextSettings(true);
-  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  /** 图表组件引用：数据变化后主动触发重绘 */
+  private chart: PriceChart | null = null;
   private eventScroller: Scroller = new Scroller();
   private tickCount: number = 0;
   /** 本局是否已计入结束统计（避免重复累计） */
@@ -135,8 +143,16 @@ export struct TradeView {
     if (host !== undefined) {
       AppContext.init(host.resourceManager);
     }
+    // 难度必须在 load 之前落地：剧本载入后立刻会 reset 账户并读取本金
+    this.applyDifficulty();
     if (this.resume) {
       const snap: SaveSnapshot | null = SaveService.load();
+      // 存档里的难度优先于入口传入值（用户是从首页「继续」进来的，
+      // 此时 App 页并不知道上一局选的是哪一档）
+      if (snap !== null && snap.difficulty !== undefined) {
+        AppContext.getTrading().setDifficulty(DifficultyService.indexOfId(snap.difficulty));
+        this.diff = DifficultyService.get();
+      }
       if (snap !== null && snap.mode === 'random' && snap.live !== undefined) {
         this.loadRandomResume(snap);
       } else {
@@ -146,6 +162,16 @@ export struct TradeView {
       this.loadRandom();
     } else {
       this.loadScenario(this.scenarioId);
+    }
+  }
+
+  /** 把入口传入的难度同步到交易服务，并刷新本地副本 */
+  private applyDifficulty(): void {
+    AppContext.getTrading().setDifficulty(this.difficulty);
+    this.diff = DifficultyService.get();
+    // 杠杆默认 1 倍；但若上次选中值超过本档上限，收回到上限
+    if (this.leverage > this.diff.maxLeverage) {
+      this.leverage = this.diff.maxLeverage;
     }
   }
 
@@ -165,7 +191,44 @@ export struct TradeView {
     } catch (err) {
       const e = err as Error;
       this.scenarioName = `加载失败：${e.message}`;
+      // 预览器拿不到 resourceManager，剧本必然加载失败。给一段假数据，
+      // 让曲线、进度、账户这些排版元素都能显示出来，方便调样式。
+      if (AppConfig.PREVIEW_MODE) {
+        this.mockFill();
+      }
     }
+  }
+
+  /** 预览器专用：没有真实剧本时用一段正弦波价格 + 假账户填满页面 */
+  private mockFill(): void {
+    this.scenarioName = '示例剧本（预览）';
+    const base: number = 100;
+    const arr: number[] = [];
+    for (let i = 0; i < 46; i++) {
+      arr.push(base + Math.sin(i / 4) * 9 + Math.sin(i / 1.7) * 3 + i * 0.25);
+    }
+    this.prices = arr;
+    this.currentPrice = arr[arr.length - 1];
+    this.lastRatio = 0.012;
+    this.progressText = `第 ${arr.length} 个交易日`;
+    this.eraText = '';
+    this.priceText = this.currentPrice.toFixed(2);
+    this.changeText = '+1.20%';
+    this.changeUp = true;
+    this.cashText = this.formatMoney(this.diff.initCash);
+    this.sharesText = '2,000';
+    this.pnlText = '+8,420.00';
+    this.pnlUp = true;
+    this.netText = this.formatMoney(this.diff.initCash + 8420);
+    this.debtText = '0.00';
+    this.debtInterestText = '0.00';
+    this.debtPrincipalText = '0';
+    this.dailyInterestText = '0';
+    // 可借额度 = 本金 × 本档借款倍数上限
+    this.loanAvailText = this.formatMoney(this.diff.initCash * this.diff.maxLoanMultiple);
+    this.sellableText = '2,000';
+    this.feeText = '0.00';
+    this.introText = '预览模式：未加载真实剧本，数据为示例值，仅用于检查排版。';
   }
 
   /** 从存档恢复：加载剧本后回拨游标、账户与曲线 */
@@ -196,7 +259,7 @@ export struct TradeView {
       AppContext.getTrading().updateNetTracking(this.currentPrice);
       this.syncMarketText();
       this.syncAccount();
-      this.drawChart();
+      this.chart?.redraw();
     } catch (err) {
       const e = err as Error;
       this.scenarioName = `恢复失败：${e.message}`;
@@ -222,6 +285,7 @@ export struct TradeView {
         totalDays: market.totalDays,
         account: AppContext.getTrading().snapshot(),
         savedAt: new Date().toISOString(),
+        difficulty: this.diff.id,
         live: live.serialize()
       };
       SaveService.save(snap);
@@ -235,7 +299,8 @@ export struct TradeView {
       cursor: market.dayIndex,
       totalDays: market.totalDays,
       account: AppContext.getTrading().snapshot(),
-      savedAt: new Date().toISOString()
+      savedAt: new Date().toISOString(),
+      difficulty: this.diff.id
     };
     SaveService.save(snap);
   }
@@ -278,7 +343,7 @@ export struct TradeView {
       AppContext.getTrading().updateNetTracking(this.currentPrice);
       this.syncMarketText();
       this.syncAccount();
-      this.drawChart();
+      this.chart?.redraw();
       this.startPlay();
     } catch (err) {
       const e = err as Error;
@@ -328,7 +393,8 @@ export struct TradeView {
     const meta = market.meta;
     if (meta !== null) {
       this.scenarioName = meta.name;
-      this.eraText = meta.era;
+      // 图表左上角只显示日期，年代信息不再画进图表
+      this.eraText = '';
       this.introText = meta.intro;
     }
     this.eventList = [];
@@ -346,16 +412,17 @@ export struct TradeView {
     AppContext.getTrading().updateNetTracking(this.currentPrice);
     this.syncMarketText();
     this.syncAccount();
-    this.drawChart();
+    this.chart?.redraw();
     this.startPlay();
   }
 
   startPlay(): void {
     this.stopPlay();
     this.paused = false;
+    // 节奏由难度决定：休闲 1.2s / 标准 0.78s / 硬核 0.49s
     this.timerId = setInterval(() => {
       this.onTick();
-    }, TICK_MS);
+    }, this.diff.tickMs);
   }
 
   stopPlay(): void {
@@ -434,7 +501,7 @@ export struct TradeView {
     AppContext.getAchievements().startSession();
     this.syncMarketText();
     this.syncAccount();
-    this.drawChart();
+    this.chart?.redraw();
     this.startPlay();
   }
 
@@ -457,34 +524,44 @@ export struct TradeView {
     trading.updateNetTracking(bar.price);
     this.syncMarketText();
     this.syncAccount();
-    this.drawChart();
+    this.chart?.redraw();
     const netNow: number = trading.netAsset(bar.price);
-    const warnLine: number = AppConfig.INIT_CASH * AppConfig.WARN_NET_RATIO;
-    const liquidateLine: number = AppConfig.INIT_CASH * AppConfig.LIQUIDATE_NET_RATIO;
+    // 警戒线与强平线随难度变化（硬核档净资产跌到 40% 就会被强平）
+    const warnLine: number = trading.warnLine;
+    const liquidateLine: number = trading.liquidateLine;
     // 维护保证金强平：净资产跌破强平线 → 强制平掉全部持仓
     if (!this.liquidated && !this.bankrupt && netNow <= liquidateLine) {
       this.liquidated = true;
       this.warned = true;
       this.liquidateAll(bar.price);
+      // 平仓后立即用现金清偿债务，防止残留负债继续按日计息
+      const settled: number = trading.settleDebt();
       this.syncValuationPrices();
       this.syncAccount();
       this.paused = true;
       if (trading.netAsset(bar.price) <= 0) {
         this.bankrupt = true;
         this.progressText = '已爆仓';
-        this.showTip('触及维护保证金线，强平后资不抵债，已爆仓');
+        this.showTip('触及维护保证金线，强平后资不抵债，已爆仓（负债已核销）');
         SaveService.clear();
       } else {
         this.progressText = '已强制平仓';
-        this.showTip('⚠ 触及维护保证金线，仓位已被强制平仓');
+        this.showTip(`⚠ 触及维护保证金线，仓位已被强制平仓，已用现金偿还债务 ${this.formatMoney(settled)}`);
       }
     }
     // 爆仓：净资产 ≤ 0
     if (!this.bankrupt && trading.netAsset(bar.price) <= 0) {
       this.bankrupt = true;
+      this.liquidated = true;
+      // 爆仓时强制结清剩余持仓并核销债务，避免"已爆仓却仍欠巨债"；
+      // 若已无持仓/无债务，两个调用都是无害空操作
+      this.liquidateAll(bar.price);
+      trading.settleDebt();
+      this.syncValuationPrices();
+      this.syncAccount();
       this.paused = true;
       this.progressText = '已爆仓';
-      this.showTip('净资产归零，已爆仓');
+      this.showTip('净资产归零，已爆仓（负债已核销）');
       SaveService.clear();
     }
     // 预警：净资产跌破预警线 → 自动暂停，等待用户减仓或补充资金
@@ -589,9 +666,10 @@ export struct TradeView {
     this.changeText = `${sign}${(ratio * 100).toFixed(2)}%`;
     if (!this.finished) {
       if (market.isLive) {
-        this.progressText = `第 ${market.dayIndex + 1} 个交易日 · 无限延续`;
+        // 图表左上角只留日期（第 N 个交易日），后缀「· 无限延续」不进图表
+        this.progressText = `第 ${market.dayIndex + 1} 个交易日`;
       } else {
-        this.progressText = `第 ${market.dayIndex + 1} / ${market.totalDays} 交易日`;
+        this.progressText = `第 ${market.dayIndex + 1} 个交易日`;
       }
     }
   }
@@ -679,7 +757,7 @@ export struct TradeView {
     }
     this.syncMarketText();
     this.syncAccount();
-    this.drawChart();
+    this.chart?.redraw();
   }
 
   /** 刷新持仓总览（随机盘）：每只股票一行，含持仓方向与浮动盈亏 */
@@ -795,7 +873,7 @@ export struct TradeView {
 
   /** 杠杆变化（滑块） */
   setLeverage(v: number): void {
-    this.leverage = Math.max(1, Math.min(Math.round(v), AppConfig.MAX_LEVERAGE));
+    this.leverage = Math.max(1, Math.min(Math.round(v), this.diff.maxLeverage));
     this.tradeTip = '';
     this.updatePreview();
   }
@@ -1012,7 +1090,7 @@ export struct TradeView {
       this.loanPreviewText = '';
       return;
     }
-    const r: number = AppConfig.DAILY_LOAN_RATE;
+    const r: number = AppContext.getTrading().dailyRate;
     const m30: number = amt * (Math.pow(1 + r, 30) - 1);
     const m250: number = amt * (Math.pow(1 + r, 250) - 1);
     this.loanPreviewText = `借 ${this.formatMoney(amt)}：30 个交易日利息约 ${this.formatMoney(m30)}，持满 250 个交易日约 ${this.formatMoney(m250)}`;
@@ -1021,6 +1099,42 @@ export struct TradeView {
   fillLoan(v: number): void {
     this.loanAmountText = `${v}`;
     this.updateLoanPreview();
+  }
+
+  /** 快捷借款金额：本金 × 比例，向下取整到 1 万 */
+  quickLoanValue(ratio: number): number {
+    const raw: number = this.diff.initCash * ratio;
+    return Math.max(10000, Math.floor(raw / 10000) * 10000);
+  }
+
+  /** 快捷借款按钮文案：50万 / 10万 / 5万 / 2万 */
+  quickLoanText(ratio: number): string {
+    const v: number = this.quickLoanValue(ratio);
+    if (v >= 10000) {
+      return `${Math.round(v / 10000)}万`;
+    }
+    return `${Math.round(v / 1000)}千`;
+  }
+
+  /** 难度标签配色：休闲绿 / 标准金 / 硬核红（都用现有 token，不新造色值） */
+  diffColor(): string {
+    if (this.difficulty === 0) {
+      return AppConfig.DOWN_TEXT;
+    }
+    if (this.difficulty === 2) {
+      return AppConfig.UP_TEXT;
+    }
+    return AppConfig.LIGHT_ACCENT;
+  }
+
+  diffBg(): string {
+    if (this.difficulty === 0) {
+      return AppConfig.DOWN_BG;
+    }
+    if (this.difficulty === 2) {
+      return AppConfig.UP_BG;
+    }
+    return AppConfig.LIGHT_GOLD_BG;
   }
 
   fillLoanMax(): void {
@@ -1060,10 +1174,12 @@ export struct TradeView {
       this.loanTip = '请输入有效金额';
       return;
     }
-    const r = AppContext.getTrading().repay(amount);
+    const t = AppContext.getTrading();
+    const r = t.repay(amount);
     if (r.ok) {
       this.showLoan = false;
-      this.showTip(`已还款 ${this.formatMoney(amount)} 元`);
+      // 用实际扣款额提示，避免输入超额时提示与扣款不一致
+      this.showTip(`已还款 ${this.formatMoney(t.lastRepayAmount)} 元`);
       this.syncAccount();
       this.saveSnapshot();
     } else {
@@ -1077,263 +1193,55 @@ export struct TradeView {
       return;
     }
     this.chartMode = m;
-    this.drawChart();
-  }
-
-  /** 确定性小抖动（0~1），保证同一根蜡烛重绘时高低点不变 */
-  jitter(i: number): number {
-    const v: number = Math.sin((i + 1) * 12.9898) * 43758.5453;
-    return v - Math.floor(v);
-  }
-
-  /** Canvas 绘制：网格 + 按模式画分时或K线 */
-  drawChart(): void {
-    const c = this.ctx;
-    const w: number = c.width;
-    const h: number = c.height;
-    if (w <= 0 || h <= 0) {
-      return;
-    }
-    const padL: number = 6;
-    const padR: number = 44;
-    const padT: number = 8;
-    const padB: number = 8;
-    const plotW: number = w - padL - padR;
-    const plotH: number = h - padT - padB;
-    c.clearRect(0, 0, w, h);
-
-    // 网格（两种模式共用）
-    c.strokeStyle = '#E6E9EF';
-    c.lineWidth = 1;
-    for (let i = 0; i <= 4; i++) {
-      const gy: number = padT + (plotH * i) / 4;
-      c.beginPath();
-      c.moveTo(padL, gy);
-      c.lineTo(padL + plotW, gy);
-      c.stroke();
-    }
-
-    if (this.prices.length < 2) {
-      return;
-    }
-    if (this.chartMode === 0) {
-      this.drawLineChart(padL, padT, plotW, plotH);
-    } else {
-      this.drawCandleChart(padL, padT, plotW, plotH);
-    }
-  }
-
-  /** 右侧价格刻度轴 */
-  drawAxis(minP: number, maxP: number, padT: number, plotH: number): void {
-    const c = this.ctx;
-    const w: number = c.width;
-    c.font = '9px sans-serif';
-    c.fillStyle = '#9AA0A9';
-    c.textAlign = 'right';
-    for (let i = 0; i <= 4; i++) {
-      const price: number = maxP - ((maxP - minP) * i) / 4;
-      const y: number = padT + (plotH * i) / 4;
-      c.fillText(price.toFixed(2), w - 3, y + 3);
-    }
-    c.textAlign = 'left';
-  }
-
-  /** 最新价虚线参考线 */
-  drawLatestLine(price: number, minP: number, maxP: number, padT: number, plotH: number, padL: number, plotW: number): void {
-    const c = this.ctx;
-    const span: number = maxP - minP;
-    if (span <= 0) {
-      return;
-    }
-    const y: number = padT + ((maxP - price) / span) * plotH;
-    c.setLineDash([3, 3]);
-    c.strokeStyle = 'rgba(212,163,75,0.85)';
-    c.lineWidth = 1;
-    c.beginPath();
-    c.moveTo(padL, y);
-    c.lineTo(padL + plotW, y);
-    c.stroke();
-    c.setLineDash([]);
-  }
-
-  /** 分时折线 + 渐变面积 */
-  drawLineChart(padL: number, padT: number, plotW: number, plotH: number): void {
-    const c = this.ctx;
-    const n: number = this.prices.length;
-    const pts: number[] = n > MAX_POINTS ? this.prices.slice(n - MAX_POINTS) : this.prices;
-    const m: number = pts.length;
-    let minP: number = pts[0];
-    let maxP: number = pts[0];
-    for (const p of pts) {
-      if (p < minP) {
-        minP = p;
-      }
-      if (p > maxP) {
-        maxP = p;
-      }
-    }
-    let range: number = maxP - minP;
-    if (range < maxP * 0.001) {
-      range = Math.max(0.01, maxP * 0.001);
-    }
-    minP -= range * 0.12;
-    maxP += range * 0.12;
-    const span: number = maxP - minP;
-    const stepX: number = plotW / (MAX_POINTS - 1);
-    this.drawAxis(minP, maxP, padT, plotH);
-    this.drawLatestLine(pts[m - 1], minP, maxP, padT, plotH, padL, plotW);
-    const up: boolean = this.lastRatio >= 0;
-    const lineColor: string = up ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN;
-    const topColor: string = up ? 'rgba(230,69,69,0.18)' : 'rgba(46,158,91,0.18)';
-    const bottomColor: string = up ? 'rgba(230,69,69,0.01)' : 'rgba(46,158,91,0.01)';
-
-    // 面积填充
-    c.beginPath();
-    for (let i = 0; i < m; i++) {
-      const x: number = padL + i * stepX;
-      const y: number = padT + ((maxP - pts[i]) / span) * plotH;
-      if (i === 0) {
-        c.moveTo(x, y);
-      } else {
-        c.lineTo(x, y);
-      }
-    }
-    c.lineTo(padL + (m - 1) * stepX, padT + plotH);
-    c.lineTo(padL, padT + plotH);
-    c.closePath();
-    const grad: CanvasGradient = c.createLinearGradient(0, padT, 0, padT + plotH);
-    grad.addColorStop(0, topColor);
-    grad.addColorStop(1, bottomColor);
-    c.fillStyle = grad;
-    c.fill();
-
-    // 折线
-    c.beginPath();
-    for (let i = 0; i < m; i++) {
-      const x: number = padL + i * stepX;
-      const y: number = padT + ((maxP - pts[i]) / span) * plotH;
-      if (i === 0) {
-        c.moveTo(x, y);
-      } else {
-        c.lineTo(x, y);
-      }
-    }
-    c.strokeStyle = lineColor;
-    c.lineWidth = 2;
-    c.stroke();
-
-    // 最新点
-    const lx: number = padL + (m - 1) * stepX;
-    const ly: number = padT + ((maxP - pts[m - 1]) / span) * plotH;
-    c.beginPath();
-    c.arc(lx, ly, 3.5, 0, Math.PI * 2);
-    c.fillStyle = lineColor;
-    c.fill();
-  }
-
-  /** K线蜡烛：开盘=上一根收盘，高低点由波动幅度决定 */
-  drawCandleChart(padL: number, padT: number, plotW: number, plotH: number): void {
-    const c = this.ctx;
-    const n: number = this.prices.length;
-    const pts: number[] = n > CANDLE_POINTS ? this.prices.slice(n - CANDLE_POINTS) : this.prices;
-    const m: number = pts.length;
-    const opens: number[] = [];
-    const closes: number[] = [];
-    const highs: number[] = [];
-    const lows: number[] = [];
-    for (let i = 0; i < m; i++) {
-      const close: number = pts[i];
-      const open: number = i === 0 ? close : pts[i - 1];
-      const amp: number = Math.abs(close - open);
-      const extra: number = Math.max(amp * 0.35, close * 0.0012);
-      opens.push(open);
-      closes.push(close);
-      highs.push(Math.max(open, close) + extra * (0.4 + this.jitter(i)));
-      lows.push(Math.min(open, close) - extra * (0.4 + this.jitter(i + 31)));
-    }
-    let minP: number = lows[0];
-    let maxP: number = highs[0];
-    for (let i = 0; i < m; i++) {
-      if (lows[i] < minP) {
-        minP = lows[i];
-      }
-      if (highs[i] > maxP) {
-        maxP = highs[i];
-      }
-    }
-    let range: number = maxP - minP;
-    if (range < maxP * 0.001) {
-      range = Math.max(0.01, maxP * 0.001);
-    }
-    minP -= range * 0.08;
-    maxP += range * 0.08;
-    const span: number = maxP - minP;
-    this.drawAxis(minP, maxP, padT, plotH);
-    this.drawLatestLine(closes[m - 1], minP, maxP, padT, plotH, padL, plotW);
-    const slot: number = plotW / CANDLE_POINTS;
-    const bodyW: number = Math.max(2.5, slot * 0.62);
-
-    for (let i = 0; i < m; i++) {
-      const cx: number = padL + (i + 0.5) * slot;
-      const yH: number = padT + ((maxP - highs[i]) / span) * plotH;
-      const yL: number = padT + ((maxP - lows[i]) / span) * plotH;
-      const yO: number = padT + ((maxP - opens[i]) / span) * plotH;
-      const yC: number = padT + ((maxP - closes[i]) / span) * plotH;
-      const up: boolean = closes[i] >= opens[i];
-      const color: string = up ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN;
-      // 影线
-      c.strokeStyle = color;
-      c.lineWidth = 1;
-      c.beginPath();
-      c.moveTo(cx, yH);
-      c.lineTo(cx, yL);
-      c.stroke();
-      // 实体（阳线红、阴线绿，统一实心，小尺寸下更清晰）
-      const top: number = Math.min(yO, yC);
-      const bodyH: number = Math.max(1.5, Math.abs(yC - yO));
-      c.fillStyle = color;
-      c.fillRect(cx - bodyW / 2, top, bodyW, bodyH);
-    }
+    this.chart?.redraw();
   }
 
   build() {
     Stack() {
-      Scroll() {
-        Column() {
-        // 顶栏
+      Column() {
+        // 顶栏：固定在顶部，不随内容滚动（返回 / 暂停 / 结束随时可及）
         Row() {
           Text('‹')
-            .fontSize(26)
-            .fontColor(AppConfig.COLOR_SUB)
+            .fontSize(AppConfig.FS_DISPLAY)
+            .fontColor(AppConfig.GRAY_SECONDARY)
             .width(26)
+            .height(AppConfig.FS_DISPLAY)
             .textAlign(TextAlign.Center)
             .onClick(() => {
               this.stopPlay();
               this.onBack();
             })
           Text(AppConfig.APP_NAME)
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
+            .fontSize(AppConfig.FS_TITLE)
+            .fontWeight(FontWeight.Medium)
             .fontColor(AppConfig.COLOR_TEXT)
             .margin({ left: 4 })
           Blank()
+          // 难度标签：让玩家随时知道自己在哪一档（三档配色区分，不抢主数值的视线）
+          Text(this.diff.name)
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(this.diffColor())
+            .backgroundColor(this.diffBg())
+            .borderRadius(AppConfig.RADIUS_SM)
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .margin({ right: 6 })
           Text(this.scenarioName)
-            .fontSize(12)
+            .fontSize(AppConfig.FS_BODY)
             .fontColor(AppConfig.LIGHT_ACCENT)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ right: 4 })
           Text(this.finished ? '↻' : (this.paused ? '▶' : '⏸'))
-            .fontSize(15)
-            .fontColor('#7A808B')
+            .fontSize(AppConfig.FS_TITLE)
+            .fontColor(AppConfig.GRAY_SECONDARY)
             .padding({ left: 8, right: 6, top: 4, bottom: 4 })
             .onClick(() => {
               this.togglePause();
             })
           if (this.mode === 'random' && !this.finished && !this.bankrupt) {
             Text('⏹')
-              .fontSize(14)
-              .fontColor('#E64545')
+              .fontSize(AppConfig.FS_BODY)
+              .fontColor(AppConfig.COLOR_UP)
               .padding({ left: 6, right: 2, top: 4, bottom: 4 })
               .onClick(() => {
                 this.endRound();
@@ -1341,45 +1249,49 @@ export struct TradeView {
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 14 })
+        .padding({ left: AppConfig.SPACE_MD, right: AppConfig.SPACE_MD, top: 14, bottom: AppConfig.SPACE_XS })
+        .backgroundColor(AppConfig.LIGHT_BG)
+
+        Scroll() {
+          Column() {
 
         // 账户概览（随机盘）
         if (this.mode === 'random') {
           Column() {
             Row() {
               Text('账户总权益')
-                .fontSize(10)
-                .fontColor('#7A808B')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_SECONDARY)
               Blank()
               Text('模拟账户')
-                .fontSize(9)
-                .fontColor('#2E9E5B')
-                .backgroundColor('#E4F4EA')
-                .borderRadius(6)
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.COLOR_DOWN)
+                .backgroundColor(AppConfig.DOWN_BG)
+                .borderRadius(AppConfig.RADIUS_SM)
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             }
             .width('100%')
             Text(this.netText)
-              .fontSize(26)
+              .fontSize(AppConfig.FS_DISPLAY)
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.warned ? '#C9770F' : AppConfig.COLOR_TEXT)
+              .fontColor(this.warned ? AppConfig.WARN : AppConfig.COLOR_TEXT)
               .margin({ top: 4 })
             if (this.warned && !this.bankrupt) {
               Text(this.liquidated
                 ? '⚠ 已触及维护保证金线，仓位被强制平仓'
-                : `⚠ 接近爆仓（净资产低于 ${Math.round(AppConfig.INIT_CASH * AppConfig.WARN_NET_RATIO)}），已自动暂停`)
-                .fontSize(9)
-                .fontColor('#C9770F')
+                : `⚠ 接近爆仓（净资产低于 ${Math.round(this.diff.initCash * this.diff.warnRatio)}），已自动暂停`)
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.WARN)
                 .margin({ top: 2 })
             }
 
             Row() {
               Column() {
                 Text('可用余额')
-                  .fontSize(9)
-                  .fontColor('#9AA0A9')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
                 Text(this.cashText)
-                  .fontSize(12)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 2 })
               }
@@ -1388,10 +1300,10 @@ export struct TradeView {
 
               Column() {
                 Text('浮动盈亏')
-                  .fontSize(9)
-                  .fontColor('#9AA0A9')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
                 Text(this.pnlText)
-                  .fontSize(12)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(this.pnlUp ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
                   .margin({ top: 2 })
               }
@@ -1400,11 +1312,11 @@ export struct TradeView {
 
               Column() {
                 Text('待还贷款')
-                  .fontSize(9)
-                  .fontColor('#9AA0A9')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
                 Text(this.debtText)
-                  .fontSize(12)
-                  .fontColor('#A9701A')
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(AppConfig.DEBT)
                   .margin({ top: 2 })
               }
               .alignItems(HorizontalAlign.End)
@@ -1415,10 +1327,10 @@ export struct TradeView {
           }
           .width('100%')
           .padding(14)
-          .margin({ left: 16, right: 16, top: 10 })
-          .backgroundColor('#FFFFFF')
-          .borderRadius(16)
-          .border({ width: 1, color: '#E9EBF0' })
+          .margin({ top: 10 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .border({ width: 1, color: AppConfig.LINE })
           .alignItems(HorizontalAlign.Start)
         }
 
@@ -1426,30 +1338,30 @@ export struct TradeView {
         if (this.mode === 'random') {
           Row() {
             Text('标的')
-              .fontSize(10)
-              .fontColor('#9AA0A9')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
             Blank()
             Row({ space: 5 }) {
               Text(this.activeStockName())
-                .fontSize(12)
+                .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.COLOR_TEXT)
               Text(this.activeStockCode())
-                .fontSize(10)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
               Text(this.showStockPicker ? '⌃' : '⌄')
-                .fontSize(10)
-                .fontColor('#7A808B')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_SECONDARY)
             }
             .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .backgroundColor('#FFFFFF')
-            .borderRadius(10)
-            .border({ width: 1, color: '#E9EBF0' })
+            .backgroundColor(AppConfig.LIGHT_CARD)
+            .borderRadius(AppConfig.RADIUS_MD)
+            .border({ width: 1, color: AppConfig.LINE })
             .onClick(() => {
               this.showStockPicker = !this.showStockPicker;
             })
           }
           .width('100%')
-          .padding({ left: 16, right: 16 })
+          .padding({ left: AppConfig.SPACE_MD, right: AppConfig.SPACE_MD })
           .margin({ top: 10 })
 
           if (this.showStockPicker) {
@@ -1460,26 +1372,26 @@ export struct TradeView {
                     Column()
                       .width(3)
                       .height(13)
-                      .borderRadius(2)
+                      .borderRadius(AppConfig.RADIUS_SM)
                       .backgroundColor(this.activeStockId === row.id ? AppConfig.COLOR_ACCENT : Color.Transparent)
                     Text(row.name)
-                      .fontSize(12)
+                      .fontSize(AppConfig.FS_BODY)
                       .fontWeight(this.activeStockId === row.id ? FontWeight.Bold : FontWeight.Normal)
                       .fontColor(AppConfig.COLOR_TEXT)
                     Text(row.code)
-                      .fontSize(9)
-                      .fontColor('#9AA0A9')
+                      .fontSize(AppConfig.FS_CAPTION)
+                      .fontColor(AppConfig.GRAY_TERTIARY)
                   }
                   .layoutWeight(1)
                   Text(row.sharesText)
-                    .fontSize(11)
+                    .fontSize(AppConfig.FS_CAPTION)
                     .fontColor(row.direction === 1 ? AppConfig.COLOR_UP
-                      : (row.direction === -1 ? AppConfig.COLOR_DOWN : '#9AA0A9'))
+                      : (row.direction === -1 ? AppConfig.COLOR_DOWN : AppConfig.GRAY_TERTIARY))
                 }
                 .width('100%')
                 .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-                .borderRadius(8)
-                .backgroundColor(this.activeStockId === row.id ? '#FBF4E5' : Color.Transparent)
+                .borderRadius(AppConfig.RADIUS_SM)
+                .backgroundColor(this.activeStockId === row.id ? AppConfig.FILL_SELECTED : Color.Transparent)
                 .onClick(() => {
                   this.showStockPicker = false;
                   this.pickStock(row.id);
@@ -1488,10 +1400,10 @@ export struct TradeView {
             }
             .width('100%')
             .padding(6)
-            .margin({ left: 16, right: 16, top: 6 })
-            .backgroundColor('#FFFFFF')
-            .borderRadius(12)
-            .border({ width: 1, color: '#E9EBF0' })
+            .margin({ top: 6 })
+            .backgroundColor(AppConfig.LIGHT_CARD)
+            .borderRadius(AppConfig.RADIUS_MD)
+            .border({ width: 1, color: AppConfig.LINE })
             .shadow({ radius: 16, color: 'rgba(31,35,41,0.10)', offsetY: 6 })
           }
         }
@@ -1501,10 +1413,10 @@ export struct TradeView {
           Row() {
             Column() {
               Text(this.mode === 'random' ? `${this.activeStockName()} ${this.activeStockCode()}` : this.scenarioName)
-                .fontSize(12)
-                .fontColor('#7A808B')
+                .fontSize(AppConfig.FS_BODY)
+                .fontColor(AppConfig.GRAY_SECONDARY)
               Text(this.priceText)
-                .fontSize(30)
+                .fontSize(AppConfig.FS_DISPLAY)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.changeUp ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
                 .margin({ top: 2 })
@@ -1513,121 +1425,112 @@ export struct TradeView {
 
             Blank()
 
+            Row() {
+              // 切换器搬到价格行右侧：图表里不再放浮层，右上角那个价格刻度
+              // 也就不会被胶囊挡住（之前 112.52 这类最高价刻度正好被压住）
+              Text('分时')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(this.chartMode === 0 ? '#12141A' : AppConfig.GRAY_TERTIARY)
+                .backgroundColor(this.chartMode === 0 ? AppConfig.COLOR_ACCENT : Color.Transparent)
+                .borderRadius(6)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .onClick(() => {
+                  this.setMode(0);
+                })
+              Text('K线')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(this.chartMode === 1 ? '#12141A' : AppConfig.GRAY_TERTIARY)
+                .backgroundColor(this.chartMode === 1 ? AppConfig.COLOR_ACCENT : Color.Transparent)
+                .borderRadius(6)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .margin({ left: 2 })
+                .onClick(() => {
+                  this.setMode(1);
+                })
+            }
+            .padding(3)
+            .margin({ left: 10 })
+            .backgroundColor(AppConfig.FILL)
+            .border({ width: 1, color: AppConfig.LIGHT_LINE })
+            .borderRadius(9)
+
             Text(this.changeText)
-              .fontSize(13)
+              .fontSize(AppConfig.FS_BODY)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.changeUp ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
-              .backgroundColor(this.changeUp ? '#FDECEC' : '#E9F6EF')
-              .borderRadius(8)
+              .backgroundColor(this.changeUp ? AppConfig.UP_BG : AppConfig.DOWN_BG)
+              .borderRadius(AppConfig.RADIUS_SM)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .margin({ left: 8 })
           }
           .width('100%')
+          .alignItems(VerticalAlign.Center)
 
-        // 实时走势图（右上角切换分时 / K线）
-        Stack({ alignContent: Alignment.TopEnd }) {
-          Canvas(this.ctx)
-            .width('100%')
-            .height(176)
-            .backgroundColor('#FFFFFF')
-            .borderRadius(12)
-            .border({ width: 1, color: '#E9EBF0' })
-            .onReady(() => {
-              this.drawChart();
-            })
-
-          // 左上角：进度与年代信息
+          // 走势图内容层：图表 + 快讯条统一包在独立 Column 里，
+          // 作为卡片 Column 的唯一子节点；否则它们会被提升为卡片的直接子节点。
           Column() {
-            Text(this.progressText)
-              .fontSize(9)
-              .fontColor('#9AA0A9')
-              .maxLines(1)
-            if (this.eraText !== '') {
-              Text(this.eraText)
-                .fontSize(9)
-                .fontColor('#B4B9C0')
-                .margin({ top: 1 })
-                .maxLines(1)
+            // 实时走势图：预览器不支持「自定义组件内嵌 Canvas」，预览时换成纯布局简易图
+            if (AppConfig.PREVIEW_MODE) {
+              SimpleChart({
+                prices: this.prices,
+                up: this.lastRatio >= 0,
+                chartMode: this.chartMode,
+                progressText: this.progressText,
+                eraText: this.eraText,
+                onModeChange: (m: number) => {
+                  this.setMode(m);
+                }
+              })
+                .margin({ top: AppConfig.SPACE_SM })
+            } else {
+              PriceChart({
+                prices: this.prices,
+                up: this.lastRatio >= 0,
+                chartMode: this.chartMode,
+                progressText: this.progressText,
+                eraText: this.eraText,
+                onModeChange: (m: number) => {
+                  this.setMode(m);
+                },
+                onReady: (ref: PriceChart) => {
+                  this.chart = ref;
+                }
+              })
+                .margin({ top: AppConfig.SPACE_SM })
+            }
+
+            // 快讯条（随机盘）：显示最新一条消息，5 秒后回到等待态
+            if (this.mode === 'random') {
+              Row({ space: 8 }) {
+                Text('快讯')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.COLOR_DOWN)
+                  .backgroundColor(AppConfig.DOWN_BG)
+                  .borderRadius(AppConfig.RADIUS_SM)
+                  .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                Text(this.newsText)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+              .margin({ top: 10 })
+              .backgroundColor(AppConfig.FILL_SOFT)
+              .borderRadius(AppConfig.RADIUS_MD)
             }
           }
+          .width('100%')
           .alignItems(HorizontalAlign.Start)
-          .width('100%')
-          .padding({ left: 10, top: 6 })
-          .hitTestBehavior(HitTestMode.None)
-
-          Row() {
-            Text('分时')
-              .fontSize(10)
-              .fontColor(this.chartMode === 0 ? '#12141A' : '#9AA0A9')
-              .backgroundColor(this.chartMode === 0 ? AppConfig.COLOR_ACCENT : Color.Transparent)
-              .borderRadius(6)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .onClick(() => {
-                this.setMode(0);
-              })
-            Text('K线')
-              .fontSize(10)
-              .fontColor(this.chartMode === 1 ? '#12141A' : '#9AA0A9')
-              .backgroundColor(this.chartMode === 1 ? AppConfig.COLOR_ACCENT : Color.Transparent)
-              .borderRadius(6)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .margin({ left: 2 })
-              .onClick(() => {
-                this.setMode(1);
-              })
-          }
-          .padding(3)
-          .margin({ top: 8, right: 10 })
-          .backgroundColor('rgba(244,246,250,0.96)')
-          .border({ width: 1, color: '#E2E5EC' })
-          .borderRadius(9)
-
-          Row() {
-            Text('← 过去')
-              .fontSize(9)
-              .fontColor('#B4B9C0')
-            Blank()
-            Text('现在 →')
-              .fontSize(9)
-              .fontColor('#B4B9C0')
-          }
-          .width('100%')
-          .padding({ left: 12, right: 50, bottom: 5 })
-          .align(Alignment.Bottom)
-          .hitTestBehavior(HitTestMode.None)
-        }
-        .width('100%')
-        .height(176)
-        .margin({ top: 8 })
-
-        // 快讯条（随机盘）：显示最新一条消息，5 秒后回到等待态
-        if (this.mode === 'random') {
-          Row({ space: 8 }) {
-            Text('快讯')
-              .fontSize(9)
-              .fontColor('#2E9E5B')
-              .backgroundColor('#E4F4EA')
-              .borderRadius(6)
-              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            Text(this.newsText)
-              .fontSize(10)
-              .fontColor('#7A808B')
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-          }
-          .width('100%')
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .margin({ top: 10 })
-          .backgroundColor('#F3F7F4')
-          .borderRadius(12)
-        }
         }
         .width('100%')
         .padding(12)
-        .margin({ left: 16, right: 16, top: 10 })
-        .backgroundColor('#FFFFFF')
-        .borderRadius(16)
-        .border({ width: 1, color: '#E9EBF0' })
+        .margin({ top: 10 })
+        .backgroundColor(AppConfig.LIGHT_CARD)
+        .borderRadius(AppConfig.RADIUS_LG)
+        .border({ width: 1, color: AppConfig.LINE })
         .alignItems(HorizontalAlign.Start)
 
         // ===== 下单面板（可收起：默认只显示摘要行）=====
@@ -1635,12 +1538,12 @@ export struct TradeView {
           Column() {
             Row() {
               Text('开一笔交易')
-                .fontSize(13)
+                .fontSize(AppConfig.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(AppConfig.COLOR_TEXT)
               Blank()
               Text('收起 ⌄')
-                .fontSize(10)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_ACCENT)
                 .padding({ left: 8, right: 2, top: 4, bottom: 4 })
                 .onClick(() => {
@@ -1651,11 +1554,11 @@ export struct TradeView {
 
             Row() {
               Text('交易股票')
-                .fontSize(10)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.COLOR_SUB)
               Blank()
               Text(this.mode === 'random' ? `${this.activeStockName()} ${this.activeStockCode()}` : this.scenarioName)
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.COLOR_TEXT)
             }
             .width('100%')
@@ -1665,36 +1568,36 @@ export struct TradeView {
               Column() {
                 Row() {
                   Text('投入保证金')
-                    .fontSize(10)
+                    .fontSize(AppConfig.FS_CAPTION)
                     .fontColor(AppConfig.COLOR_SUB)
                   Blank()
                   Text('CNY')
-                    .fontSize(9)
-                    .fontColor('#9AA0A9')
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.GRAY_TERTIARY)
                 }
                 .width('100%')
 
                 Row() {
                   Text('¥')
-                    .fontSize(12)
-                    .fontColor('#7A808B')
+                    .fontSize(AppConfig.FS_BODY)
+                    .fontColor(AppConfig.GRAY_SECONDARY)
                     .margin({ left: 8 })
                   TextInput({ text: this.marginText })
                     .type(InputType.Number)
                     .layoutWeight(1)
                     .height(36)
                     .padding({ left: 4, right: 4 })
-                    .fontSize(15)
+                    .fontSize(AppConfig.FS_TITLE)
                     .fontColor(AppConfig.COLOR_TEXT)
                     .backgroundColor(Color.Transparent)
                     .onChange((v: string) => {
                       this.setMargin(v);
                     })
                   Text('MAX')
-                    .fontSize(9)
-                    .fontColor('#2E9E5B')
-                    .backgroundColor('#E4F4EA')
-                    .borderRadius(6)
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.COLOR_DOWN)
+                    .backgroundColor(AppConfig.DOWN_BG)
+                    .borderRadius(AppConfig.RADIUS_SM)
                     .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                     .margin({ right: 4 })
                     .onClick(() => {
@@ -1704,8 +1607,8 @@ export struct TradeView {
                 .width('100%')
                 .height(38)
                 .margin({ top: 6 })
-                .backgroundColor('#F4F6F9')
-                .borderRadius(10)
+                .backgroundColor(AppConfig.FILL)
+                .borderRadius(AppConfig.RADIUS_MD)
               }
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
@@ -1713,11 +1616,11 @@ export struct TradeView {
               Column() {
                 Row() {
                   Text('杠杆倍数')
-                    .fontSize(10)
+                    .fontSize(AppConfig.FS_CAPTION)
                     .fontColor(AppConfig.COLOR_SUB)
                   Blank()
                   Text(`${this.leverage}×`)
-                    .fontSize(16)
+                    .fontSize(AppConfig.FS_BODY)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(AppConfig.LIGHT_ACCENT)
                 }
@@ -1726,34 +1629,40 @@ export struct TradeView {
                 Slider({
                   value: this.leverage,
                   min: 1,
-                  max: AppConfig.MAX_LEVERAGE,
+                  max: this.diff.maxLeverage,
                   step: 1,
                   style: SliderStyle.OutSet
                 })
                   .width('100%')
                   .height(28)
-                  .blockColor('#FFFFFF')
-                  .trackColor('#E6EAEF')
+                  .blockColor(AppConfig.LIGHT_CARD)
+                  .trackColor(AppConfig.LINE)
                   .selectedColor(AppConfig.LIGHT_ACCENT)
                   .margin({ top: 6 })
                   .onChange((v: number) => {
                     this.setLeverage(v);
                   })
 
-                Row() {
-                  Text('1×').fontSize(8).fontColor('#9AA0A9')
-                  Blank()
-                  Text('10×').fontSize(8).fontColor('#9AA0A9')
-                  Blank()
-                  Text('20×').fontSize(8).fontColor('#9AA0A9')
-                  Blank()
-                  Text('30×').fontSize(8).fontColor('#9AA0A9')
-                  Blank()
-                  Text('40×').fontSize(8).fontColor('#9AA0A9')
-                  Blank()
-                  Text('50×').fontSize(8).fontColor('#9AA0A9')
+                // 刻度按真实比例摆放（1× 在左端、上限在右端）。
+                // 用 margin 百分比直接定位，不用 Blank 拼间距 —— Blank 不能出现在
+                // Stack / ForEach 下，编译器会报「Blank 不能嵌套在父组件中」。
+                // 刻度只画到本档上限，休闲档（10×）就不会出现空跑的 20×/50× 标签。
+                Stack({ alignContent: Alignment.Start }) {
+                  ForEach(LEVERAGE_TICKS, (v: number, idx: number) => {
+                    // 只画到本档上限：休闲档（10×）不该出现空跑的 20×/50× 标签
+                    if (v <= this.diff.maxLeverage) {
+                      Text(`${v}×`)
+                        .fontSize(AppConfig.FS_CAPTION)
+                        .fontColor(AppConfig.GRAY_TERTIARY)
+                        .width(24)
+                        .textAlign(TextAlign.Center)
+                        .offset({ x: `${((v - 1) / (this.diff.maxLeverage - 1)) * 100}%` })
+                    }
+                  }, (v: number) => `${v}`)
                 }
                 .width('100%')
+                .height(16)
+                .margin({ top: 2 })
               }
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
@@ -1766,47 +1675,47 @@ export struct TradeView {
             Row({ space: 8 }) {
               Column() {
                 Text('名义仓位')
-                  .fontSize(9)
-                  .fontColor('#9AA0A9')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
                 Text(this.notionalText)
-                  .fontSize(12)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
               .layoutWeight(1)
               .padding({ top: 8, bottom: 8 })
-              .backgroundColor('#F3F7F4')
-              .borderRadius(10)
+              .backgroundColor(AppConfig.FILL_SOFT)
+              .borderRadius(AppConfig.RADIUS_MD)
               .alignItems(HorizontalAlign.Center)
 
               Column() {
                 Text('开仓手续费')
-                  .fontSize(9)
-                  .fontColor('#9AA0A9')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
                 Text(this.feePreviewText)
-                  .fontSize(12)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
               .layoutWeight(1)
               .padding({ top: 8, bottom: 8 })
-              .backgroundColor('#F3F7F4')
-              .borderRadius(10)
+              .backgroundColor(AppConfig.FILL_SOFT)
+              .borderRadius(AppConfig.RADIUS_MD)
               .alignItems(HorizontalAlign.Center)
 
               Column() {
                 Text('可承受反向波动')
-                  .fontSize(9)
-                  .fontColor('#9AA0A9')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
                 Text(this.riskText)
-                  .fontSize(12)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.LIGHT_ACCENT)
                   .margin({ top: 3 })
               }
               .layoutWeight(1)
               .padding({ top: 8, bottom: 8 })
-              .backgroundColor('#F3F7F4')
-              .borderRadius(10)
+              .backgroundColor(AppConfig.FILL_SOFT)
+              .borderRadius(AppConfig.RADIUS_MD)
               .alignItems(HorizontalAlign.Center)
             }
             .width('100%')
@@ -1814,15 +1723,15 @@ export struct TradeView {
 
             if (this.tradeTip !== '') {
               Text(this.tradeTip)
-                .fontSize(10)
-                .fontColor('#E64545')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.COLOR_UP)
                 .margin({ top: 6 })
             }
 
             Row() {
               Blank()
               Text('一键平仓')
-                .fontSize(10)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_ACCENT)
                 .padding({ top: 6, bottom: 2, left: 8 })
                 .onClick(() => {
@@ -1836,20 +1745,20 @@ export struct TradeView {
               Button(`▲ ${this.buyBtnText}`)
                 .layoutWeight(1)
                 .height(48)
-                .fontSize(15)
-                .backgroundColor('#BFE8D2')
-                .fontColor('#1F6B45')
-                .borderRadius(14)
+                .fontSize(AppConfig.FS_TITLE)
+                .backgroundColor(AppConfig.UP_SOFT)
+                .fontColor(AppConfig.UP_TEXT)
+                .borderRadius(AppConfig.RADIUS_MD)
                 .onClick(() => {
                   this.confirmBuy();
                 })
               Button(`▼ ${this.sellBtnText}`)
                 .layoutWeight(1)
                 .height(48)
-                .fontSize(15)
-                .backgroundColor('#F7D9E1')
-                .fontColor('#A63D5C')
-                .borderRadius(14)
+                .fontSize(AppConfig.FS_TITLE)
+                .backgroundColor(AppConfig.DOWN_SOFT)
+                .fontColor(AppConfig.DOWN_TEXT)
+                .borderRadius(AppConfig.RADIUS_MD)
                 .onClick(() => {
                   this.confirmSell();
                 })
@@ -1858,21 +1767,26 @@ export struct TradeView {
             .margin({ top: 10 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 10, bottom: 14 })
+          .padding({ left: AppConfig.SPACE_MD, right: AppConfig.SPACE_MD, top: AppConfig.SPACE_SM, bottom: AppConfig.SPACE_MD })
+          .margin({ top: 10 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .border({ width: 1, color: AppConfig.LIGHT_LINE })
+          .alignItems(HorizontalAlign.Start)
         } else {
           // 收起态：保证金摘要 + 买卖按钮
           Row() {
             Column() {
               Text('保证金')
-                .fontSize(9)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.COLOR_SUB)
               Row() {
                 Text(this.marginText)
-                  .fontSize(14)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(AppConfig.COLOR_TEXT)
                 Text(`${this.leverage}×`)
-                  .fontSize(11)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.LIGHT_ACCENT)
                   .margin({ left: 6 })
               }
@@ -1884,7 +1798,7 @@ export struct TradeView {
             Blank()
 
             Text('设置 ⌃')
-              .fontSize(10)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_ACCENT)
               .padding({ left: 8, right: 8, top: 6, bottom: 6 })
               .onClick(() => {
@@ -1892,29 +1806,33 @@ export struct TradeView {
               })
             Button(this.buyBtnText)
               .height(36)
-              .fontSize(13)
+              .fontSize(AppConfig.FS_BODY)
               .padding({ left: 14, right: 14 })
-              .backgroundColor('#BFE8D2')
-              .fontColor('#1F6B45')
-              .borderRadius(12)
+              .backgroundColor(AppConfig.UP_SOFT)
+              .fontColor(AppConfig.UP_TEXT)
+              .borderRadius(AppConfig.RADIUS_MD)
               .margin({ left: 2 })
               .onClick(() => {
                 this.confirmBuy();
               })
             Button(this.sellBtnText)
               .height(36)
-              .fontSize(13)
+              .fontSize(AppConfig.FS_BODY)
               .padding({ left: 14, right: 14 })
-              .backgroundColor('#F7D9E1')
-              .fontColor('#A63D5C')
-              .borderRadius(12)
+              .backgroundColor(AppConfig.DOWN_SOFT)
+              .fontColor(AppConfig.DOWN_TEXT)
+              .borderRadius(AppConfig.RADIUS_MD)
               .margin({ left: 8 })
               .onClick(() => {
                 this.confirmSell();
               })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 8, bottom: 12 })
+          .padding({ left: AppConfig.SPACE_MD, right: AppConfig.SPACE_MD, top: AppConfig.SPACE_XS, bottom: AppConfig.SPACE_SM })
+          .margin({ top: 10 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .border({ width: 1, color: AppConfig.LIGHT_LINE })
         }
 
         // 随机盘：持仓卡（列表 + 账户摘要）
@@ -1922,29 +1840,29 @@ export struct TradeView {
           Column() {
             Row() {
               Text('持仓')
-                .fontSize(13)
+                .fontSize(AppConfig.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(AppConfig.COLOR_TEXT)
               Text(`${this.positionCount()}`)
-                .fontSize(9)
-                .fontColor('#FFFFFF')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.LIGHT_CARD)
                 .backgroundColor(AppConfig.LIGHT_ACCENT)
                 .width(16)
                 .height(16)
-                .borderRadius(8)
+                .borderRadius(AppConfig.RADIUS_SM)
                 .textAlign(TextAlign.Center)
                 .margin({ left: 6 })
               Blank()
               Text('点击行切换')
-                .fontSize(9)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
             }
             .width('100%')
 
             if (this.positionRows.length === 0) {
-              Text('暂无持仓，在上方行情列表点选一只股票开始建仓吧')
-                .fontSize(10)
-                .fontColor('#9AA0A9')
+              Text('暂无持仓，在上方标的里选一只股票开始建仓吧')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
                 .width('100%')
                 .margin({ top: 8, bottom: 2 })
             } else {
@@ -1957,36 +1875,36 @@ export struct TradeView {
                         Column()
                           .width(3)
                           .height(13)
-                          .borderRadius(2)
+                          .borderRadius(AppConfig.RADIUS_SM)
                           .backgroundColor(this.activeStockId === row.id ? AppConfig.COLOR_ACCENT : Color.Transparent)
                         Text(row.name)
-                          .fontSize(12)
+                          .fontSize(AppConfig.FS_BODY)
                           .fontWeight(this.activeStockId === row.id ? FontWeight.Bold : FontWeight.Normal)
                           .fontColor(AppConfig.COLOR_TEXT)
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
                         Text(row.code)
-                          .fontSize(9)
-                          .fontColor('#9AA0A9')
+                          .fontSize(AppConfig.FS_CAPTION)
+                          .fontColor(AppConfig.GRAY_TERTIARY)
                       }
                       .alignItems(VerticalAlign.Center)
                       .layoutWeight(2)
 
                       Text(row.sharesText)
-                        .fontSize(11)
+                        .fontSize(AppConfig.FS_CAPTION)
                         .fontColor(row.direction === 1 ? AppConfig.COLOR_UP
-                          : (row.direction === -1 ? AppConfig.COLOR_DOWN : '#9AA0A9'))
+                          : (row.direction === -1 ? AppConfig.COLOR_DOWN : AppConfig.GRAY_TERTIARY))
                         .layoutWeight(1.5)
 
                       Text(row.priceText)
-                        .fontSize(11)
+                        .fontSize(AppConfig.FS_CAPTION)
                         .fontColor(AppConfig.COLOR_TEXT)
                         .textAlign(TextAlign.End)
                         .layoutWeight(1.1)
 
                       Text(row.pnlText)
-                        .fontSize(12)
+                        .fontSize(AppConfig.FS_BODY)
                         .fontWeight(FontWeight.Medium)
                         .fontColor(row.up ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
                         .textAlign(TextAlign.End)
@@ -1994,8 +1912,8 @@ export struct TradeView {
                     }
                     .width('100%')
                     .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-                    .borderRadius(8)
-                    .backgroundColor(this.activeStockId === row.id ? '#FBF4E5' : Color.Transparent)
+                    .borderRadius(AppConfig.RADIUS_SM)
+                    .backgroundColor(this.activeStockId === row.id ? AppConfig.FILL_SELECTED : Color.Transparent)
                     .onClick(() => {
                       this.pickStock(row.id);
                     })
@@ -2003,45 +1921,46 @@ export struct TradeView {
                 }, (row: HoldingRow) => row.id)
               }
               .width('100%')
-              .height(Math.min(this.positionRows.length, 4) * 25 + 4)
+              // 用 maxHeight 约束而不是写死高度：行高随系统字号放大时不会被裁切
+              .constraintSize({ maxHeight: 4 * 44 })
               .margin({ top: 4 })
               .scrollBar(BarState.Auto)
             }
 
             Row() {
               Text(`现金 ${this.cashText}`)
-                .fontSize(9)
-                .fontColor('#9AA0A9')
-              Blank()
-              Text(`负债 ${this.debtText}`)
-                .fontSize(9)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
               Blank()
               Text(`可卖 ${this.sellableText}`)
-                .fontSize(9)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
+              Blank()
+              Text(`本金 ${this.debtPrincipalText}`)
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
             }
             .width('100%')
             .margin({ top: 8 })
           }
           .width('100%')
-          .padding({ left: 12, right: 12, top: 10, bottom: 8 })
-          .margin({ left: 16, right: 16, top: 10 })
-          .backgroundColor('#FFFFFF')
-          .borderRadius(16)
-          .border({ width: 1, color: '#E9EBF0' })
+          .padding(12)
+          .margin({ top: 10 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .border({ width: 1, color: AppConfig.LIGHT_LINE })
           .alignItems(HorizontalAlign.Start)
         } else {
           // 历史现场：事件累积保留，可滑动回看；无事件时显示剧本简介
           Column() {
             Row() {
               Text('历史现场')
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_ACCENT)
               Blank()
               Text(this.eventList.length > 0 ? `${this.eventList.length} 条 · 上下滑动回看` : '等待历史事件')
-                .fontSize(10)
-                .fontColor(this.eventList.length > 0 ? '#7A808B' : '#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(this.eventList.length > 0 ? AppConfig.GRAY_SECONDARY : AppConfig.GRAY_TERTIARY)
             }
             .width('100%')
 
@@ -2049,8 +1968,8 @@ export struct TradeView {
               if (this.eventList.length === 0) {
                 ListItem() {
                   Text(this.introText)
-                    .fontSize(11)
-                    .fontColor('#9AA0A9')
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.GRAY_TERTIARY)
                     .lineHeight(17)
                     .width('100%')
                 }
@@ -2060,18 +1979,18 @@ export struct TradeView {
                     Column() {
                       Row() {
                         Text(item.date)
-                          .fontSize(10)
-                          .fontColor('#7A808B')
+                          .fontSize(AppConfig.FS_CAPTION)
+                          .fontColor(AppConfig.GRAY_SECONDARY)
                         Blank()
                         Text(item.title)
-                          .fontSize(12)
+                          .fontSize(AppConfig.FS_BODY)
                           .fontWeight(FontWeight.Medium)
                           .fontColor(AppConfig.LIGHT_ACCENT)
                       }
                       .width('100%')
                       Text(item.desc)
-                        .fontSize(11)
-                        .fontColor('#4A4F58')
+                        .fontSize(AppConfig.FS_CAPTION)
+                        .fontColor(AppConfig.GRAY_SECONDARY)
                         .lineHeight(16)
                         .maxLines(4)
                         .margin({ top: 3 })
@@ -2092,10 +2011,10 @@ export struct TradeView {
           .width('100%')
           .height(98)
           .padding({ left: 14, right: 14, top: 8, bottom: 4 })
-          .margin({ left: 16, right: 16, top: 10 })
-          .backgroundColor('#FFFFFF')
-          .borderRadius(16)
-          .border({ width: 1, color: this.eventList.length > 0 ? '#E8D9B8' : '#E9EBF0' })
+          .margin({ top: 10 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .border({ width: 1, color: this.eventList.length > 0 ? AppConfig.LIGHT_GOLD_LINE : AppConfig.LINE })
           .alignItems(HorizontalAlign.Start)
         }
 
@@ -2105,10 +2024,10 @@ export struct TradeView {
             Row() {
               Column() {
                 Text('现金')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.cashText)
-                  .fontSize(13)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
@@ -2117,10 +2036,10 @@ export struct TradeView {
 
               Column() {
                 Text('持仓')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.sharesText)
-                  .fontSize(13)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
@@ -2129,10 +2048,10 @@ export struct TradeView {
 
               Column() {
                 Text('浮盈')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.pnlText)
-                  .fontSize(13)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(this.pnlUp ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
                   .margin({ top: 3 })
               }
@@ -2141,34 +2060,26 @@ export struct TradeView {
 
               Column() {
                 Text('净资产')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.netText)
-                  .fontSize(13)
-                  .fontColor(this.warned ? '#C9770F' : AppConfig.COLOR_TEXT)
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(this.warned ? AppConfig.WARN : AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
               .alignItems(HorizontalAlign.End)
               .layoutWeight(1)
-
-              Text('资金')
-                .fontSize(11)
-                .fontColor('#B7791F')
-                .padding({ left: 12, right: 2, top: 8, bottom: 8 })
-                .onClick(() => {
-                  this.openLoan();
-                })
             }
             .width('100%')
 
             Text(`负债 ${this.debtText}（息 ${this.debtInterestText}）· 手续费 ${this.feeText} · 可卖 ${this.sellableText}`)
-              .fontSize(10)
-              .fontColor('#9AA0A9')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
               .margin({ top: 6 })
               .width('100%')
           }
           .width('100%')
-          .padding({ left: 20, right: 20, top: 8 })
+          .padding({ left: AppConfig.SPACE_MD, right: AppConfig.SPACE_MD, top: AppConfig.SPACE_XS })
         }
 
         // 结算入口：剧本播完或爆仓后可查看复盘
@@ -2176,10 +2087,10 @@ export struct TradeView {
           Button('查看结算复盘')
             .width('100%')
             .height(38)
-            .fontSize(13)
-            .backgroundColor('#EFF1F5')
+            .fontSize(AppConfig.FS_BODY)
+            .backgroundColor(AppConfig.BTN_NEUTRAL)
             .fontColor(AppConfig.LIGHT_ACCENT)
-            .margin({ left: 16, right: 16, bottom: 8 })
+            .margin({ bottom: AppConfig.SPACE_XS })
             .onClick(() => {
               this.stopPlay();
               this.onFinish();
@@ -2190,18 +2101,18 @@ export struct TradeView {
         Row() {
           Column() {
             Text('周转资金')
-              .fontSize(13)
+              .fontSize(AppConfig.FS_BODY)
               .fontWeight(FontWeight.Medium)
               .fontColor(AppConfig.COLOR_TEXT)
             Text(`可借额度 ${this.loanAvailText} · 年化 8% 复利`)
-              .fontSize(9)
-              .fontColor('#9AA0A9')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
               .margin({ top: 2 })
           }
           .alignItems(HorizontalAlign.Start)
           Blank()
           Text('借款 / 还款 ›')
-            .fontSize(10)
+            .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.LIGHT_ACCENT)
             .padding({ left: 10, right: 6, top: 8, bottom: 8 })
             .onClick(() => {
@@ -2210,36 +2121,42 @@ export struct TradeView {
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-        .margin({ left: 16, right: 16, top: 10 })
-        .backgroundColor('#FFFFFF')
-        .borderRadius(16)
-        .border({ width: 1, color: '#E9EBF0' })
+        .margin({ top: 10 })
+        .backgroundColor(AppConfig.LIGHT_CARD)
+        .borderRadius(AppConfig.RADIUS_LG)
+        .border({ width: 1, color: AppConfig.LINE })
 
         Text('这是模拟游戏，不构成任何投资建议。')
-          .fontSize(9)
-          .fontColor('#B4B9C0')
-          .margin({ top: 10, bottom: 4 })
+          .fontSize(AppConfig.FS_CAPTION)
+          .fontColor(AppConfig.GRAY_TERTIARY)
+          .margin({ top: AppConfig.SPACE_SM, bottom: 4 })
         }
         .width('100%')
-        .padding({ bottom: 12 })
-      }
-      .width('100%')
-      .height('100%')
-      .scrollBar(BarState.Auto)
-      .edgeEffect(EdgeEffect.Spring)
+        .padding({ bottom: AppConfig.SPACE_SM })
+          }
+          .width('100%')
+          .padding({ left: AppConfig.SPACE_MD, right: AppConfig.SPACE_MD })
+          .layoutWeight(1)
+          .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
+        }
+        .width('100%')
+        .height('100%')
 
       // ===== 贷款面板 =====
+      // 内容包在 Scroll 里并开启键盘避让，避免键盘弹出时「借入 / 还款」被顶出屏幕
       if (this.showLoan) {
         Column() {
-          Column() {
+          Scroll() {
+            Column() {
             Row() {
               Text('资金与贷款')
-                .fontSize(18)
+                .fontSize(AppConfig.FS_NUM)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(AppConfig.COLOR_TEXT)
               Blank()
               Text('✕')
-                .fontSize(16)
+                .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.COLOR_SUB)
                 .padding(4)
                 .onClick(() => {
@@ -2251,10 +2168,10 @@ export struct TradeView {
             Row() {
               Column() {
                 Text('可用现金')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.cashText)
-                  .fontSize(14)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 4 })
               }
@@ -2263,15 +2180,15 @@ export struct TradeView {
 
               Column() {
                 Text('当前负债')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.debtText)
-                  .fontSize(14)
-                  .fontColor('#A9701A')
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(AppConfig.DEBT)
                   .margin({ top: 4 })
                 Text(`本金 ${this.debtPrincipalText} + 息 ${this.debtInterestText}`)
-                  .fontSize(9)
-                  .fontColor('#8A7B4A')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.DEBT)
                   .margin({ top: 2 })
               }
               .alignItems(HorizontalAlign.Center)
@@ -2279,10 +2196,10 @@ export struct TradeView {
 
               Column() {
                 Text('可借额度')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.loanAvailText)
-                  .fontSize(14)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 4 })
               }
@@ -2294,12 +2211,12 @@ export struct TradeView {
 
             Row() {
               Text('日息 0.032% · 年化 8% · 每个交易日复利')
-                .fontSize(10)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
               Blank()
               Text(`每天约 +${this.dailyInterestText}`)
-                .fontSize(10)
-                .fontColor(this.dailyInterestText === '0' ? '#9AA0A9' : '#A9701A')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(this.dailyInterestText === '0' ? AppConfig.GRAY_TERTIARY : AppConfig.DEBT)
             }
             .width('100%')
             .margin({ top: 10 })
@@ -2309,17 +2226,17 @@ export struct TradeView {
                 .type(InputType.Number)
                 .layoutWeight(1)
                 .height(44)
-                .fontSize(15)
+                .fontSize(AppConfig.FS_TITLE)
                 .fontColor(AppConfig.COLOR_TEXT)
-                .placeholderColor('#9AA0A9')
-                .backgroundColor('#F2F4F7')
-                .borderRadius(8)
+                .placeholderColor(AppConfig.GRAY_TERTIARY)
+                .backgroundColor(AppConfig.FILL)
+                .borderRadius(AppConfig.RADIUS_SM)
                 .onChange((v: string) => {
                   this.loanAmountText = v;
                   this.updateLoanPreview();
                 })
               Text('元')
-                .fontSize(12)
+                .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.COLOR_SUB)
                 .margin({ left: 8 })
             }
@@ -2328,46 +2245,48 @@ export struct TradeView {
 
             if (this.loanPreviewText !== '') {
               Text(this.loanPreviewText)
-                .fontSize(9)
-                .fontColor('#8A7B4A')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.DEBT)
                 .lineHeight(15)
                 .width('100%')
                 .margin({ top: 6 })
             }
 
             Row({ space: 8 }) {
-              Button('10万')
+              // 快捷金额按本金的 10% / 20% / 50% 取整，避免硬核档（20 万本金）
+              // 里点「50万」直接超出可借额度这类错位
+              Button(this.quickLoanText(0.1))
                 .layoutWeight(1)
                 .height(34)
-                .fontSize(12)
-                .backgroundColor('#F2F4F7')
-                .fontColor('#4A4F58')
+                .fontSize(AppConfig.FS_BODY)
+                .backgroundColor(AppConfig.FILL)
+                .fontColor(AppConfig.GRAY_SECONDARY)
                 .onClick(() => {
-                  this.fillLoan(100000);
+                  this.fillLoan(this.quickLoanValue(0.1));
                 })
-              Button('20万')
+              Button(this.quickLoanText(0.2))
                 .layoutWeight(1)
                 .height(34)
-                .fontSize(12)
-                .backgroundColor('#F2F4F7')
-                .fontColor('#4A4F58')
+                .fontSize(AppConfig.FS_BODY)
+                .backgroundColor(AppConfig.FILL)
+                .fontColor(AppConfig.GRAY_SECONDARY)
                 .onClick(() => {
-                  this.fillLoan(200000);
+                  this.fillLoan(this.quickLoanValue(0.2));
                 })
-              Button('50万')
+              Button(this.quickLoanText(0.5))
                 .layoutWeight(1)
                 .height(34)
-                .fontSize(12)
-                .backgroundColor('#F2F4F7')
-                .fontColor('#4A4F58')
+                .fontSize(AppConfig.FS_BODY)
+                .backgroundColor(AppConfig.FILL)
+                .fontColor(AppConfig.GRAY_SECONDARY)
                 .onClick(() => {
-                  this.fillLoan(500000);
+                  this.fillLoan(this.quickLoanValue(0.5));
                 })
               Button('用完额度')
                 .layoutWeight(1.4)
                 .height(34)
-                .fontSize(12)
-                .backgroundColor('#F2F4F7')
+                .fontSize(AppConfig.FS_BODY)
+                .backgroundColor(AppConfig.FILL)
                 .fontColor(AppConfig.LIGHT_ACCENT)
                 .onClick(() => {
                   this.fillLoanMax();
@@ -2378,8 +2297,8 @@ export struct TradeView {
 
             if (this.loanTip !== '') {
               Text(this.loanTip)
-                .fontSize(11)
-                .fontColor('#E64545')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.COLOR_UP)
                 .margin({ top: 8 })
             }
 
@@ -2387,17 +2306,17 @@ export struct TradeView {
               Button('借入')
                 .layoutWeight(1)
                 .height(46)
-                .fontSize(15)
+                .fontSize(AppConfig.FS_TITLE)
                 .backgroundColor(AppConfig.COLOR_ACCENT)
-                .fontColor('#12141A')
+                .fontColor(AppConfig.COLOR_TEXT)
                 .onClick(() => {
                   this.confirmBorrow();
                 })
               Button('还款')
                 .layoutWeight(1)
                 .height(46)
-                .fontSize(15)
-                .backgroundColor('#EFF1F5')
+                .fontSize(AppConfig.FS_TITLE)
+                .backgroundColor(AppConfig.BTN_NEUTRAL)
                 .fontColor(AppConfig.COLOR_TEXT)
                 .onClick(() => {
                   this.confirmRepay();
@@ -2407,19 +2326,27 @@ export struct TradeView {
             .margin({ top: 16 })
           }
           .width('100%')
-          .padding(20)
-          .backgroundColor('#FFFFFF')
-          .borderRadius({ topLeft: 20, topRight: 20 })
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius({ topLeft: AppConfig.RADIUS_LG, topRight: AppConfig.RADIUS_LG })
           .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .constraintSize({ maxHeight: '86%' })
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.None)
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.End)
         .backgroundColor('rgba(20,24,30,0.32)')
+        .onClick(() => {
+          this.showLoan = false;
+        })
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F2F7F4')
+    .backgroundColor(AppConfig.LIGHT_BG)
   }
 }

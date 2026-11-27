@@ -1,8 +1,10 @@
 import { AppConfig } from '../config/AppConfig';
 import { Result } from '../core/Result';
 import { Account } from '../models/Account';
+import { DifficultyConfig } from '../models/Difficulty';
 import { MarketRuleConfig } from '../models/Scenario';
 import { TradeRecord } from '../models/TradeRecord';
+import { DifficultyService } from './DifficultyService';
 
 /** 单只股票的持仓（多标的模式） */
 interface Position {
@@ -44,7 +46,10 @@ const LIMIT_TOLERANCE: number = 0.95;
  * 持仓成本统一记"总成本"，空头成本为负数，卖出/买入平仓时按均价结转
  */
 export class TradingService {
-  private account: Account = new Account();
+  // 初始账户只是占位：真正本金在 setRules / reset 时按难度重建
+  private account: Account = new Account(AppConfig.INIT_CASH);
+  /** 本局难度参数（初始本金、利息、杠杆与借款上限都从这里取） */
+  private diff: DifficultyConfig = DifficultyService.get();
   private rules: MarketRuleConfig = { priceLimit: 0, tPlus: 0, feeRate: 0, shortSell: false };
   /** 单标的模式的当日买入股数（T+1 用） */
   private todayBought: number = 0;
@@ -56,6 +61,8 @@ export class TradingService {
   private leveragePrincipal: number = 0;
   /** 累计未还利息 */
   private loanInterest: number = 0;
+  /** 最近一次还款实际扣款金额（界面提示用，与扣款保持一致） */
+  private lastRepayValue: number = 0;
   /** 交易流水 */
   private records: TradeRecord[] = [];
   /** 净值峰值（计算最大回撤） */
@@ -109,9 +116,23 @@ export class TradingService {
     this.reset();
   }
 
+  /**
+   * 切换本局难度：同步刷新本金 / 利息 / 杠杆与借款上限。
+   *
+   * 顺序约定：**必须在 load 剧本、reset 账户之前调用**。
+   * DifficultyService 是全局单例，这里做一次本地缓存，避免每日计息时
+   * 反复跨模块取值（计息跑在每几百毫秒一次的主循环里，能省则省）。
+   */
+  setDifficulty(index: number): void {
+    DifficultyService.setIndex(index);
+    this.diff = DifficultyService.get();
+  }
+
   /** 行情推进到新交易日：重置 T+1 计数，并对贷款计息（复利） */
   newDay(date: string): void {
-    if (date !== this.lastDate) {
+    // 仅当日期真正前进时才计息：日期格式统一为 yyyy-MM-dd，字典序即时间序，
+    // 可避免同一交易日重复推进、或异常回退导致的重复计息
+    if (date > this.lastDate) {
       this.lastDate = date;
       this.todayBought = 0;
       if (this.singlePos !== null) {
@@ -125,7 +146,7 @@ export class TradingService {
       }
       const principalAndInterest: number = this.loanPrincipal + this.leveragePrincipal + this.loanInterest;
       if (principalAndInterest > 0) {
-        this.loanInterest += principalAndInterest * AppConfig.DAILY_LOAN_RATE;
+        this.loanInterest += principalAndInterest * this.dailyRate;
       }
     }
   }
@@ -138,13 +159,20 @@ export class TradingService {
     if (amount > this.loanAvailable) {
       return Result.fail<Account>(`超出可借额度（剩余 ${Math.round(this.loanAvailable)}）`);
     }
+    // 与杠杆融资共用同一总债务上限，避免两套额度叠加出超额负债
+    if (this.debt + amount > this.diff.initCash * this.diff.maxDebtMultiple) {
+      return Result.fail<Account>('借款后总债务超出上限');
+    }
     this.account.cash += amount;
     this.loanPrincipal += amount;
     this.totalBorrowedValue += amount;
     return Result.success(this.account);
   }
 
-  /** 还款：现金扣减，先冲抵杠杆融资，再冲抵普通借款，最后冲利息 */
+  /**
+   * 还款：现金扣减，按「先息后本」顺序冲抵：利息 → 杠杆融资 → 普通借款
+   * 返回成功后可用 lastRepayAmount 读取实际扣款额（可能小于输入值）
+   */
   repay(amount: number): Result<Account> {
     if (amount <= 0) {
       return Result.fail<Account>('还款金额必须大于 0');
@@ -152,22 +180,27 @@ export class TradingService {
     if (this.debt <= 0) {
       return Result.fail<Account>('当前没有贷款');
     }
-    if (amount > this.account.cash) {
-      return Result.fail<Account>('现金不足，无法还款');
-    }
+    // 先按「实际可还额」校验现金，避免用户输入超额时提示金额与实扣不一致
     const actual: number = Math.min(amount, this.debt);
+    if (actual > this.account.cash) {
+      return Result.fail<Account>(`现金不足，最多可还 ${Math.round(this.account.cash)}`);
+    }
     this.account.cash -= actual;
     let remain: number = actual;
+    // 先结清利息，防止利息长期滚存还不到
+    const payInt: number = Math.min(remain, this.loanInterest);
+    this.loanInterest -= payInt;
+    remain -= payInt;
     const payLev: number = Math.min(remain, this.leveragePrincipal);
     this.leveragePrincipal -= payLev;
     remain -= payLev;
     const payLoan: number = Math.min(remain, this.loanPrincipal);
     this.loanPrincipal -= payLoan;
     remain -= payLoan;
-    this.loanInterest -= remain;
     if (this.loanInterest < 0) {
       this.loanInterest = 0;
     }
+    this.lastRepayValue = actual;
     return Result.success(this.account);
   }
 
@@ -194,8 +227,8 @@ export class TradingService {
         return Result.fail<Account>('现金不足（含手续费）');
       }
     } else {
-      // 杠杆：按倍数强制配资，自有资金只承担保证金（最高 50 倍）
-      const lev: number = Math.min(leverage, AppConfig.MAX_LEVERAGE);
+      // 杠杆：按倍数强制配资，自有资金只承担保证金（上限随难度变化）
+      const lev: number = Math.min(leverage, this.diff.maxLeverage);
       if (lev > this.maxLeverageValue) {
         this.maxLeverageValue = lev;
       }
@@ -204,7 +237,7 @@ export class TradingService {
         return Result.fail<Account>(`保证金不足，需 ${Math.round(margin + fee)}`);
       }
       const borrowAmt: number = amount - margin;
-      if (this.debt + borrowAmt > AppConfig.MAX_DEBT) {
+      if (this.debt + borrowAmt > this.diff.initCash * this.diff.maxDebtMultiple) {
         return Result.fail<Account>('融资金额超出总债务上限');
       }
       this.account.cash += borrowAmt;
@@ -282,9 +315,9 @@ export class TradingService {
     const openQty: number = qty - closeQty;
     // 新开空头的敞口上限：做空市值 ≤ 净资产 × 最大杠杆（多标的按选中股票的现价折算）
     if (openQty > 0) {
-      const cap: number = this.netAsset(price) * AppConfig.MAX_LEVERAGE;
+      const cap: number = this.netAsset(price) * this.diff.maxLeverage;
       if (openQty * price > cap) {
-        return Result.fail<Account>(`做空规模超出净资产 ${AppConfig.MAX_LEVERAGE} 倍上限`);
+        return Result.fail<Account>(`做空规模超出净资产 ${this.diff.maxLeverage} 倍上限`);
       }
     }
     const longAvg: number = p.shares === 0 ? 0 : p.cost / p.shares;
@@ -359,8 +392,8 @@ export class TradingService {
     if (lev < 1) {
       lev = 1;
     }
-    if (lev > AppConfig.MAX_LEVERAGE) {
-      lev = AppConfig.MAX_LEVERAGE;
+    if (lev > this.diff.maxLeverage) {
+      lev = this.diff.maxLeverage;
     }
     const budget: number = this.account.cash * lev;
     const perShare: number = price * (1 + this.rules.feeRate);
@@ -486,12 +519,44 @@ export class TradingService {
 
   /** 每个交易日将新增的利息（按当前本息合计估算） */
   get dailyInterest(): number {
-    return this.debt * AppConfig.DAILY_LOAN_RATE;
+    return this.debt * this.dailyRate;
   }
 
-  /** 剩余可借额度 */
+  /** 当前难度的日利率（年化 / 250 个交易日） */
+  get dailyRate(): number {
+    return this.diff.annualRate / 250;
+  }
+
+  /** 当前难度的初始本金 —— 收益率、预警线、强平线都以它为基数 */
+  get initCash(): number {
+    return this.diff.initCash;
+  }
+
+  /** 当前难度的杠杆上限 */
+  get maxLeverage(): number {
+    return this.diff.maxLeverage;
+  }
+
+  /** 当前难度的爆仓预警线（金额） */
+  get warnLine(): number {
+    return this.diff.initCash * this.diff.warnRatio;
+  }
+
+  /** 当前难度的强制平仓线（金额） */
+  get liquidateLine(): number {
+    return this.diff.initCash * this.diff.liquidateRatio;
+  }
+
+  /** 最近一次还款实际扣款金额（界面提示用） */
+  get lastRepayAmount(): number {
+    return this.lastRepayValue;
+  }
+
+  /** 剩余可借额度：同时受「普通借款上限」与「总债务上限」约束，两者随难度变化 */
   get loanAvailable(): number {
-    const left: number = AppConfig.MAX_LOAN - this.loanPrincipal;
+    const byLoanQuota: number = this.diff.initCash * this.diff.maxLoanMultiple - this.loanPrincipal;
+    const byDebtCap: number = this.diff.initCash * this.diff.maxDebtMultiple - this.debt;
+    const left: number = Math.min(byLoanQuota, byDebtCap);
     return left > 0 ? left : 0;
   }
 
@@ -587,15 +652,37 @@ export class TradingService {
     return true;
   }
 
-  /** 重开剧本时重置账户 */
+  /**
+   * 强制平仓后的债务清结算：应在持仓全部清零后调用。
+   * 用现有现金一次性偿还全部债务（利息 → 杠杆融资 → 普通借款）；
+   * 现金不足以覆盖时全额抵偿，剩余债务作坏账核销（避免残留负债继续计息）。
+   * @returns 实际以现金偿还的金额
+   */
+  settleDebt(): number {
+    const total: number = this.debt;
+    if (total <= 0) {
+      return 0;
+    }
+    // 现金可能因做空亏损为负，此时按 0 计，不反向增加现金
+    const cash: number = Math.max(0, this.account.cash);
+    const paid: number = Math.min(cash, total);
+    this.account.cash -= paid;
+    this.loanInterest = 0;
+    this.leveragePrincipal = 0;
+    this.loanPrincipal = 0;
+    return paid;
+  }
+
+  /** 重开剧本时重置账户（本金跟随当前难度） */
   reset(): void {
-    this.account = new Account();
+    this.account = new Account(this.diff.initCash);
     this.todayBought = 0;
     this.lastDate = '';
     this.feeTotalValue = 0;
     this.loanPrincipal = 0;
     this.leveragePrincipal = 0;
     this.loanInterest = 0;
+    this.lastRepayValue = 0;
     this.records = [];
     this.peakNetValue = 0;
     this.maxDrawdownValue = 0;

@@ -12,6 +12,8 @@ export interface SaveSnapshot {
   totalDays: number;
   account: AccountSnapshot;
   savedAt: string;
+  /** 本局难度 id（easy / normal / hard）；旧存档缺失时按标准档恢复 */
+  difficulty?: string;
   /** random 模式专用：活市场生成状态与已生成数据 */
   live?: LiveSave;
 }

@@ -1,5 +1,6 @@
 import { AppConfig } from '../config/AppConfig';
 import { AppContext } from '../core/AppContext';
+import { DifficultySheet } from '../components/DifficultySheet';
 import { MarketRuleConfig, ScenarioMeta } from '../models/Scenario';
 
 /** 剧本列表条目 */
@@ -20,10 +21,13 @@ interface ScenarioItem {
 export struct HistoryView {
   /** 返回主界面 */
   onBack: () => void = () => {};
-  /** 选中剧本（参数为剧本 id） */
-  onSelect: (id: string) => void = () => {};
+  /** 选中剧本（参数为剧本 id，第二个参数为本局难度序号） */
+  onSelect: (id: string, difficulty: number) => void = () => {};
   @State items: ScenarioItem[] = [];
   @State loading: boolean = true;
+  /** 难度弹层：非空表示正在给这个剧本选难度 */
+  @State pendingId: string = '';
+  @State pendingName: string = '';
 
   aboutToAppear(): void {
     const host = this.getUIContext().getHostContext();
@@ -69,24 +73,31 @@ export struct HistoryView {
     return parts.join(' · ');
   }
 
-  enter(id: string): void {
-    this.onSelect(id);
+  /**
+   * 点条目：先弹难度选择，确认后才真正进入。
+   * 不在这里直接 onSelect —— 难度是本局的核心参数（本金、节奏、强平线都依赖它），
+   * 让玩家「无感知地」落进标准档会让另外两档形同虚设。
+   */
+  enter(item: ScenarioItem): void {
+    this.pendingId = item.id;
+    this.pendingName = item.name;
   }
 
   build() {
+    Stack({ alignContent: Alignment.TopStart }) {
     Column() {
       // 顶栏：返回 + 标题
       Row() {
         Text('‹')
-          .fontSize(26)
-          .fontColor('#5A606B')
+          .fontSize(AppConfig.FS_DISPLAY)
+          .fontColor(AppConfig.GRAY_SECONDARY)
           .width(26)
           .textAlign(TextAlign.Center)
           .onClick(() => {
             this.onBack();
           })
         Text('历史剧本')
-          .fontSize(20)
+          .fontSize(AppConfig.FS_NUM)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppConfig.LIGHT_TEXT)
           .margin({ left: 4 })
@@ -95,14 +106,14 @@ export struct HistoryView {
       .padding({ left: 16, right: 16, top: 16 })
 
       Text('真实发生过的市场，重来一遍，看看当年的人经历了什么')
-        .fontSize(11)
+        .fontSize(AppConfig.FS_CAPTION)
         .fontColor(AppConfig.LIGHT_SUB)
         .width('100%')
         .padding({ left: 20, right: 20, top: 8 })
 
       if (this.loading) {
         Text('剧本加载中…')
-          .fontSize(12)
+          .fontSize(AppConfig.FS_BODY)
           .fontColor(AppConfig.LIGHT_SUB)
           .margin({ top: 24, left: 20 })
           .width('100%')
@@ -114,34 +125,34 @@ export struct HistoryView {
             Column() {
               Row() {
                 Text(item.name)
-                  .fontSize(17)
+                  .fontSize(AppConfig.FS_TITLE)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(AppConfig.LIGHT_TEXT)
                 Blank()
                 Text(`${item.eventCount} 个历史事件`)
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.LIGHT_ACCENT)
               }
               .width('100%')
 
               Text(`${item.era} · ${item.benchmark}`)
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_SUB)
                 .margin({ top: 6 })
 
               Text(item.ruleText)
-                .fontSize(10)
-                .fontColor('#9AA0AA')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
                 .margin({ top: 4 })
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
             .padding(16)
             .backgroundColor(AppConfig.LIGHT_CARD)
-            .borderRadius(14)
+            .borderRadius(AppConfig.RADIUS_MD)
             .shadow({ radius: 12, color: 'rgba(16,24,40,0.05)', offsetX: 0, offsetY: 3 })
             .onClick(() => {
-              this.enter(item.id);
+              this.enter(item);
             })
           }
           .margin({ bottom: 12 })
@@ -155,5 +166,25 @@ export struct HistoryView {
     .width('100%')
     .height('100%')
     .backgroundColor(AppConfig.LIGHT_BG)
+    }
+
+    // 难度弹层：铺满整页盖在列表上
+    if (this.pendingId !== '') {
+      DifficultySheet({
+        scenarioName: this.pendingName,
+        onCancel: () => {
+          this.pendingId = '';
+          this.pendingName = '';
+        },
+        onConfirm: (index: number) => {
+          const id: string = this.pendingId;
+          this.pendingId = '';
+          this.pendingName = '';
+          this.onSelect(id, index);
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
   }
 }

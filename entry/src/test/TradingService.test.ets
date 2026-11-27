@@ -391,5 +391,96 @@ export default function tradingServiceTest() {
       t.newDay('2026-01-06');
       expect(t.sellableShares('m')).assertEqual(100);
     });
+
+    // ===== 贷款机制：利息顺序 / 结算 / 额度约束 / 计息去重 =====
+
+    it('还款应先冲利息再冲本金', 0, () => {
+      const t = new TradingService();
+      t.setRules(makeRules(0, 0, 0, false));
+      t.borrow(200000);
+      t.newDay('2026-01-05'); // 产生首日利息
+      const interest: number = t.debtInterest;
+      const principal: number = t.debtPrincipal;
+      expect(interest > 0).assertTrue();
+      const r = t.repay(interest);
+      expect(r.ok).assertTrue();
+      // 利息被清光，本金分文未动
+      expect(t.debtInterest).assertEqual(0);
+      expect(t.debtPrincipal).assertEqual(principal);
+    });
+
+    it('超额还款只按实际债务扣款', 0, () => {
+      const t = new TradingService();
+      t.setRules(makeRules(0, 0, 0, false));
+      t.borrow(100000);
+      const debt: number = t.debt;
+      const cashBefore: number = t.cash;
+      const r = t.repay(500000); // 输入远超债务
+      expect(r.ok).assertTrue();
+      expect(t.lastRepayAmount).assertEqual(debt);
+      expect(t.cash).assertEqual(cashBefore - debt);
+      expect(t.debt).assertEqual(0);
+    });
+
+    it('settleDebt 现金充足时应全额清偿', 0, () => {
+      const t = new TradingService();
+      t.setRules(makeRules(0, 0, 0, false));
+      t.borrow(100000);
+      const debt: number = t.debt;
+      const paid: number = t.settleDebt();
+      expect(paid).assertEqual(debt);
+      expect(t.debt).assertEqual(0);
+      expect(t.cash).assertEqual(AppConfig.INIT_CASH);
+    });
+
+    it('settleDebt 现金不足时应核销剩余债务', 0, () => {
+      const t = new TradingService();
+      t.setRules(makeRules(0, 0, 0, false));
+      t.borrow(1000000);      // 现金 200 万，负债 100 万
+      t.buy(100, 19900, 0);   // 现金剩 1 万
+      t.forceClose(10);       // 平仓得 19.9 万，现金 20.9 万
+      const paid: number = t.settleDebt();
+      expect(Math.round(paid)).assertEqual(209000);
+      expect(t.debt).assertEqual(0);
+      expect(t.cash).assertEqual(0);
+    });
+
+    it('同一交易日与回退日期不应重复计息', 0, () => {
+      const t = new TradingService();
+      t.setRules(makeRules(0, 0, 0, false));
+      t.borrow(100000);
+      t.newDay('2026-01-05');
+      const i1: number = t.debtInterest;
+      expect(i1 > 0).assertTrue();
+      t.newDay('2026-01-05'); // 同日重复推进
+      expect(t.debtInterest).assertEqual(i1);
+      t.newDay('2026-01-04'); // 日期回退
+      expect(t.debtInterest).assertEqual(i1);
+    });
+
+    it('债务接近上限时借款额度应同步收窄', 0, () => {
+      const t = new TradingService();
+      t.setRules(makeRules(0, 0, 0, false));
+      // 50 倍全仓：融资 4900 万，总债务上限只剩 100 万
+      expect(t.buy(100, 500000, 0, 50).ok).assertTrue();
+      expect(t.debt).assertEqual(49000000);
+      expect(t.loanAvailable).assertEqual(AppConfig.MAX_DEBT - 49000000);
+      expect(t.borrow(1000000).ok).assertTrue();
+      expect(t.debt).assertEqual(AppConfig.MAX_DEBT);
+      expect(t.loanAvailable).assertEqual(0);
+      expect(t.borrow(1).ok).assertFalse();
+    });
+
+    it('强平清结算后净资产不应为负', 0, () => {
+      const t = new TradingService();
+      t.setRules(makeRules(0, 0, 0, false));
+      t.borrow(1000000);
+      t.buy(100, 19900, 0);
+      t.forceClose(10); // 平仓后资不抵债
+      t.settleDebt();
+      expect(t.netAsset(10) >= 0).assertTrue();
+      expect(t.debt).assertEqual(0);
+      expect(t.shares()).assertEqual(0);
+    });
   });
 }

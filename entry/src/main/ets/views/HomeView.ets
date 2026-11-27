@@ -68,11 +68,11 @@ export struct HomeView {
       // 品牌区
       Column() {
         Text(AppConfig.APP_NAME)
-          .fontSize(34)
+          .fontSize(AppConfig.FS_DISPLAY)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppConfig.LIGHT_TEXT)
         Text('在历史的风浪里，练习你的判断')
-          .fontSize(12)
+          .fontSize(AppConfig.FS_BODY)
           .fontColor(AppConfig.LIGHT_SUB)
           .margin({ top: 10 })
       }
@@ -86,27 +86,27 @@ export struct HomeView {
           Row() {
             Column() {
               Text('继续上一局')
-                .fontSize(13)
+                .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.LIGHT_ACCENT)
               Text(`${this.resumeTitle} · ${this.resumeInfo}`)
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_SUB)
                 .margin({ top: 4 })
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
             Text('›')
-              .fontSize(20)
-              .fontColor('#D4B87A')
+              .fontSize(AppConfig.FS_NUM)
+              .fontColor(AppConfig.COLOR_ACCENT)
           }
           .width('100%')
         }
         .width('100%')
         .padding(14)
         .margin({ top: 24 })
-        .backgroundColor('#FFFBF2')
-        .borderRadius(12)
-        .border({ width: 1, color: '#F3E7CC' })
+        .backgroundColor(AppConfig.LIGHT_GOLD_BG)
+        .borderRadius(AppConfig.RADIUS_MD)
+        .border({ width: 1, color: AppConfig.LIGHT_GOLD_LINE })
         .onClick(() => {
           this.resumeGame();
         })
@@ -118,11 +118,11 @@ export struct HomeView {
       Row() {
         Column() {
           Text('历史经典案例')
-            .fontSize(19)
+            .fontSize(AppConfig.FS_NUM)
             .fontWeight(FontWeight.Medium)
             .fontColor(AppConfig.LIGHT_TEXT)
           Text('真实发生过的市场，重来一遍')
-            .fontSize(11)
+            .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.LIGHT_SUB)
             .margin({ top: 6 })
         }
@@ -130,13 +130,13 @@ export struct HomeView {
         .layoutWeight(1)
 
         Text('›')
-          .fontSize(24)
-          .fontColor('#C4C8D0')
+          .fontSize(AppConfig.FS_NUM)
+          .fontColor(AppConfig.GRAY_TERTIARY)
       }
       .width('100%')
       .padding(20)
       .backgroundColor(AppConfig.LIGHT_CARD)
-      .borderRadius(16)
+      .borderRadius(AppConfig.RADIUS_LG)
       .shadow({ radius: 16, color: 'rgba(16,24,40,0.06)', offsetX: 0, offsetY: 4 })
       .onClick(() => {
         this.goHistory();
@@ -146,26 +146,26 @@ export struct HomeView {
       Row() {
         Column() {
           Text('随机模拟股市')
-            .fontSize(19)
+            .fontSize(AppConfig.FS_NUM)
             .fontWeight(FontWeight.Medium)
             .fontColor(AppConfig.LIGHT_TEXT)
           Text('算法即时生成一段未知行情')
-            .fontSize(11)
-            .fontColor('#9A8A66')
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(AppConfig.GRAY_SECONDARY)
             .margin({ top: 6 })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
         Text('›')
-          .fontSize(24)
-          .fontColor('#D4B87A')
+          .fontSize(AppConfig.FS_NUM)
+          .fontColor(AppConfig.COLOR_ACCENT)
       }
       .width('100%')
       .padding(20)
       .margin({ top: 14 })
       .backgroundColor(AppConfig.LIGHT_GOLD_BG)
-      .borderRadius(16)
+      .borderRadius(AppConfig.RADIUS_LG)
       .border({ width: 1, color: AppConfig.LIGHT_GOLD_LINE })
       .onClick(() => {
         this.goRandom();
@@ -175,11 +175,11 @@ export struct HomeView {
       Row() {
         Column() {
           Text('汇率走势')
-            .fontSize(19)
+            .fontSize(AppConfig.FS_NUM)
             .fontWeight(FontWeight.Medium)
             .fontColor(AppConfig.LIGHT_TEXT)
           Text('欧洲央行现实汇率')
-            .fontSize(11)
+            .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.LIGHT_SUB)
             .margin({ top: 6 })
         }
@@ -187,14 +187,14 @@ export struct HomeView {
         .layoutWeight(1)
 
         Text('›')
-          .fontSize(24)
-          .fontColor('#C4C8D0')
+          .fontSize(AppConfig.FS_NUM)
+          .fontColor(AppConfig.GRAY_TERTIARY)
       }
       .width('100%')
       .padding(20)
       .margin({ top: 14 })
       .backgroundColor(AppConfig.LIGHT_CARD)
-      .borderRadius(16)
+      .borderRadius(AppConfig.RADIUS_LG)
       .shadow({ radius: 16, color: 'rgba(16,24,40,0.06)', offsetX: 0, offsetY: 4 })
       .onClick(() => {
         this.onGoRate();
@@ -203,19 +203,19 @@ export struct HomeView {
       // 入口 4：成就（细条）
       Row() {
         Text('★')
-          .fontSize(15)
+          .fontSize(AppConfig.FS_TITLE)
           .fontColor(AppConfig.LIGHT_ACCENT)
         Text('成就')
-          .fontSize(13)
+          .fontSize(AppConfig.FS_BODY)
           .fontColor(AppConfig.LIGHT_TEXT)
           .margin({ left: 8 })
         Blank()
         Text(this.achText)
-          .fontSize(11)
+          .fontSize(AppConfig.FS_CAPTION)
           .fontColor(AppConfig.LIGHT_SUB)
         Text('›')
-          .fontSize(18)
-          .fontColor('#C4C8D0')
+          .fontSize(AppConfig.FS_NUM)
+          .fontColor(AppConfig.GRAY_TERTIARY)
           .margin({ left: 6 })
       }
       .width('100%')
@@ -223,22 +223,22 @@ export struct HomeView {
       .padding({ left: 16, right: 14 })
       .margin({ top: 14 })
       .backgroundColor(AppConfig.LIGHT_CARD)
-      .borderRadius(14)
+      .borderRadius(AppConfig.RADIUS_MD)
       .onClick(() => {
         this.onGoAchievement();
       })
 
       Row({ space: 18 }) {
         Text('新手教程 ›')
-          .fontSize(11)
-          .fontColor('#8B909A')
+          .fontSize(AppConfig.FS_CAPTION)
+          .fontColor(AppConfig.GRAY_TERTIARY)
           .padding({ top: 10, bottom: 4 })
           .onClick(() => {
             this.onGoTutorial();
           })
         Text('模型设置 ›')
-          .fontSize(11)
-          .fontColor('#8B909A')
+          .fontSize(AppConfig.FS_CAPTION)
+          .fontColor(AppConfig.GRAY_TERTIARY)
           .padding({ top: 10, bottom: 4 })
           .onClick(() => {
             this.onGoSettings();
@@ -250,8 +250,8 @@ export struct HomeView {
       Blank()
 
       Text('数据为教学演示，非精确历史行情')
-        .fontSize(10)
-        .fontColor('#A6ABB4')
+        .fontSize(AppConfig.FS_CAPTION)
+        .fontColor(AppConfig.GRAY_TERTIARY)
         .margin({ bottom: 28 })    }
     .width('100%')
     .height('100%')

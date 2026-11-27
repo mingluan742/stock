@@ -30,6 +30,11 @@ export struct ResultView {
   /** 进入模式：history / random */
   @Prop mode: string = 'history';
   @Prop scenarioId: string = AppConfig.DEFAULT_SCENARIO;
+  /**
+   * 本局难度序号。收益率、初始本金必须按**本局实际本金**计算，
+   * 否则硬核档（20 万本金赚 4 万）会被算成 4% 而不是 20%。
+   */
+  @Prop difficulty: number = AppConfig.DEFAULT_DIFFICULTY;
   /** 返回上一级 */
   onBack: () => void = () => {};
   /** 重播本局 */
@@ -78,6 +83,9 @@ export struct ResultView {
   loadData(): void {
     const market = AppContext.getMarket();
     const trading = AppContext.getTrading();
+    // 结算前把难度同步一次：从存档恢复的场景下 App 页的 difficulty 可能滞后，
+    // 这里以 App 页透传的档位为准重建一次，保证收益率基数与盘中一致
+    trading.setDifficulty(this.difficulty);
     const meta = market.meta;
     if (meta !== null) {
       this.scenarioName = meta.name;
@@ -104,13 +112,15 @@ export struct ResultView {
       trading.setValuationPrices(map);
     }
     const net: number = trading.netAsset(lastPrice);
-    const ret: number = (net - AppConfig.INIT_CASH) / AppConfig.INIT_CASH;
+    // 基数用本局难度的初始本金，不用全局默认值
+    const initCash: number = trading.initCash;
+    const ret: number = (net - initCash) / initCash;
     this.returnUp = ret >= 0;
     this.retValue = ret;
     this.isBankrupt = net <= 0;
     this.returnText = `${ret >= 0 ? '+' : ''}${(ret * 100).toFixed(2)}%`;
     this.netText = `${net < 0 ? '-' : ''}${this.formatMoney(Math.abs(net))}`;
-    this.initText = this.formatMoney(AppConfig.INIT_CASH);
+    this.initText = this.formatMoney(initCash);
     this.drawdownText = `${(trading.maxDrawdown * 100).toFixed(2)}%`;
     this.tradeCountText = `${trading.tradeCount} 笔`;
     this.winRateText = trading.tradeCount === 0 ? '--' : `${(trading.winRate * 100).toFixed(0)}%`;
@@ -244,7 +254,7 @@ export struct ResultView {
     const plotH: number = h - padT - padB;
 
     // 横向网格
-    c.strokeStyle = '#E6E9EF';
+    c.strokeStyle = AppConfig.LINE;
     c.lineWidth = 1;
     for (let i = 0; i <= 3; i++) {
       const gy: number = padT + (plotH * i) / 3;
@@ -356,7 +366,7 @@ export struct ResultView {
       // 顶栏
       Row() {
         Text('‹')
-          .fontSize(26)
+          .fontSize(AppConfig.FS_DISPLAY)
           .fontColor(AppConfig.COLOR_SUB)
           .width(26)
           .textAlign(TextAlign.Center)
@@ -364,13 +374,13 @@ export struct ResultView {
             this.onBack();
           })
         Text('结算复盘')
-          .fontSize(18)
+          .fontSize(AppConfig.FS_NUM)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppConfig.COLOR_TEXT)
           .margin({ left: 4 })
         Blank()
         Text(this.scenarioName)
-          .fontSize(12)
+          .fontSize(AppConfig.FS_BODY)
           .fontColor(AppConfig.LIGHT_ACCENT)
       }
       .width('100%')
@@ -381,24 +391,24 @@ export struct ResultView {
           // 收益卡
           Column() {
             Text(this.eraText)
-              .fontSize(11)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
             Text(this.returnText)
-              .fontSize(44)
+              .fontSize(AppConfig.FS_DISPLAY)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.returnUp ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
               .margin({ top: 6 })
             Text('本局收益率')
-              .fontSize(11)
+              .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_SUB)
               .margin({ top: 2 })
             Row() {
               Column() {
                 Text('初始资金')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.initText)
-                  .fontSize(13)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
@@ -407,10 +417,10 @@ export struct ResultView {
 
               Column() {
                 Text('最终净资产')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.netText)
-                  .fontSize(13)
+                  .fontSize(AppConfig.FS_BODY)
                   .fontColor(AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
@@ -423,7 +433,7 @@ export struct ResultView {
           .width('100%')
           .padding(18)
           .backgroundColor(AppConfig.COLOR_CARD)
-          .borderRadius(14)
+          .borderRadius(AppConfig.RADIUS_MD)
           .alignItems(HorizontalAlign.Start)
 
           // 四宫格指标
@@ -451,8 +461,8 @@ export struct ResultView {
           // 对照说明
           if (this.benchText !== '') {
             Text(this.benchText)
-              .fontSize(11)
-              .fontColor('#9AA0AA')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
               .width('100%')
               .margin({ top: 10, left: 2 })
           }
@@ -462,11 +472,11 @@ export struct ResultView {
             Column() {
               Row() {
                 Text('本局解锁')
-                  .fontSize(11)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.LIGHT_ACCENT)
                 Blank()
                 Text(`${this.newItems.length} 个成就`)
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
               }
               .width('100%')
@@ -474,16 +484,16 @@ export struct ResultView {
               ForEach(this.newItems, (item: AchievementItem) => {
                 Row() {
                   Text(item.icon)
-                    .fontSize(14)
+                    .fontSize(AppConfig.FS_BODY)
                     .fontColor(AppConfig.LIGHT_ACCENT)
                     .width(20)
                   Text(item.name)
-                    .fontSize(12)
+                    .fontSize(AppConfig.FS_BODY)
                     .fontColor(AppConfig.COLOR_TEXT)
                     .layoutWeight(1)
                   Text(item.tier === 2 ? '传说' : (item.tier === 1 ? '稀有' : ''))
-                    .fontSize(9)
-                    .fontColor('#A9701A')
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.DEBT)
                 }
                 .width('100%')
                 .padding({ top: 6, bottom: 6 })
@@ -493,30 +503,30 @@ export struct ResultView {
             .padding(14)
             .margin({ top: 10 })
             .backgroundColor(AppConfig.COLOR_CARD)
-            .borderRadius(12)
+            .borderRadius(AppConfig.RADIUS_MD)
             .alignItems(HorizontalAlign.Start)
           }
 
           Text(this.verdictText)
-            .fontSize(12)
-            .fontColor('#C9CDD6')
+            .fontSize(AppConfig.FS_BODY)
+            .fontColor(AppConfig.GRAY_TERTIARY)
             .lineHeight(19)
             .width('100%')
             .padding(12)
             .margin({ top: 10 })
-            .backgroundColor('#FFFFFF')
-            .borderRadius(10)
+            .backgroundColor(AppConfig.LIGHT_CARD)
+            .borderRadius(AppConfig.RADIUS_MD)
 
           // AI 复盘点评
           Column() {
             Row() {
               Text('AI 复盘教练')
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_ACCENT)
               Blank()
               if (this.aiText !== '' && !this.aiLoading) {
                 Text('重新生成')
-                  .fontSize(10)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                   .padding(4)
                   .onClick(() => {
@@ -533,31 +543,31 @@ export struct ResultView {
                   .height(16)
                   .color(AppConfig.LIGHT_GOLD_LINE)
                 Text('正在读这一局的操作…')
-                  .fontSize(11)
+                  .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
               }
               .width('100%')
               .margin({ top: 10 })
             } else if (this.aiText !== '') {
               Text(this.aiText)
-                .fontSize(12)
-                .fontColor('#C9CDD6')
+                .fontSize(AppConfig.FS_BODY)
+                .fontColor(AppConfig.GRAY_TERTIARY)
                 .lineHeight(20)
                 .width('100%')
                 .margin({ top: 8 })
             } else {
               Text('把收益、回撤、胜率和每笔流水交给模型，生成一段只针对这一局的点评。')
-                .fontSize(11)
-                .fontColor('#7A808B')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_SECONDARY)
                 .lineHeight(18)
                 .width('100%')
                 .margin({ top: 8 })
               if (this.hasKey) {
                 Button('生成 AI 点评')
                   .height(36)
-                  .fontSize(12)
+                  .fontSize(AppConfig.FS_BODY)
                   .margin({ top: 10 })
-                  .backgroundColor('#EFF1F5')
+                  .backgroundColor(AppConfig.BTN_NEUTRAL)
                   .fontColor(AppConfig.LIGHT_ACCENT)
                   .onClick(() => {
                     this.requestAi();
@@ -566,8 +576,8 @@ export struct ResultView {
                 Row({ space: 10 }) {
                   Button('去设置 API Key')
                     .height(36)
-                    .fontSize(12)
-                    .backgroundColor('#EFF1F5')
+                    .fontSize(AppConfig.FS_BODY)
+                    .backgroundColor(AppConfig.BTN_NEUTRAL)
                     .fontColor(AppConfig.LIGHT_ACCENT)
                     .onClick(() => {
                       this.onGoSettings();
@@ -579,8 +589,8 @@ export struct ResultView {
 
             if (this.aiError !== '') {
               Text(this.aiError)
-                .fontSize(10)
-                .fontColor('#E64545')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.COLOR_UP)
                 .lineHeight(16)
                 .margin({ top: 8 })
                 .width('100%')
@@ -590,18 +600,18 @@ export struct ResultView {
           .padding(14)
           .margin({ top: 10 })
           .backgroundColor(AppConfig.COLOR_CARD)
-          .borderRadius(12)
+          .borderRadius(AppConfig.RADIUS_MD)
           .alignItems(HorizontalAlign.Start)
 
           // 行情曲线 + 买卖点
           Column() {
             Row() {
               Text('全程行情与买卖点')
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_ACCENT)
               Blank()
               Text('▲ 买入　▼ 卖出')
-                .fontSize(10)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.COLOR_SUB)
             }
             .width('100%')
@@ -610,9 +620,9 @@ export struct ResultView {
             Canvas(this.ctx)
               .width('100%')
               .height(170)
-              .backgroundColor('#FFFFFF')
-              .borderRadius(10)
-              .border({ width: 1, color: '#E9EBF0' })
+              .backgroundColor(AppConfig.LIGHT_CARD)
+              .borderRadius(AppConfig.RADIUS_MD)
+              .border({ width: 1, color: AppConfig.LINE })
               .onReady(() => {
                 this.drawEquity();
               })
@@ -621,17 +631,17 @@ export struct ResultView {
           .padding({ left: 6, right: 6, bottom: 6 })
           .margin({ top: 12 })
           .backgroundColor(AppConfig.COLOR_CARD)
-          .borderRadius(14)
+          .borderRadius(AppConfig.RADIUS_MD)
 
           // 交易流水
           Column() {
             Row() {
               Text('交易流水')
-                .fontSize(11)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.LIGHT_ACCENT)
               Blank()
               Text(`${this.flows.length} 笔 · 负债 ${this.debtText}`)
-                .fontSize(10)
+                .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.COLOR_SUB)
             }
             .width('100%')
@@ -639,33 +649,33 @@ export struct ResultView {
 
             if (this.flows.length === 0) {
               Text('本局没有成交记录')
-                .fontSize(11)
-                .fontColor('#9AA0A9')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
                 .width('100%')
                 .padding({ top: 10, bottom: 10 })
             } else {
               ForEach(this.flows, (item: FlowItem) => {
                 Row() {
                   Text(item.date)
-                    .fontSize(10)
-                    .fontColor('#7A808B')
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.GRAY_SECONDARY)
                     .width(80)
                   Text(item.side)
-                    .fontSize(11)
+                    .fontSize(AppConfig.FS_CAPTION)
                     .fontColor(item.up ? AppConfig.COLOR_UP : AppConfig.COLOR_DOWN)
                     .width(24)
                   Text(item.priceText)
-                    .fontSize(11)
+                    .fontSize(AppConfig.FS_CAPTION)
                     .fontColor(AppConfig.COLOR_TEXT)
                     .layoutWeight(1)
                   Text(item.qtyText)
-                    .fontSize(10)
+                    .fontSize(AppConfig.FS_CAPTION)
                     .fontColor(AppConfig.COLOR_SUB)
                     .width(58)
                     .textAlign(TextAlign.End)
                   Text(item.realizedText)
-                    .fontSize(11)
-                    .fontColor('#C9CDD6')
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.GRAY_TERTIARY)
                     .width(84)
                     .textAlign(TextAlign.End)
                 }
@@ -678,12 +688,12 @@ export struct ResultView {
           .padding(12)
           .margin({ top: 12 })
           .backgroundColor(AppConfig.COLOR_CARD)
-          .borderRadius(14)
+          .borderRadius(AppConfig.RADIUS_MD)
           .alignItems(HorizontalAlign.Start)
 
           Text('数据为教学演示用行情，节点间为插值结果，非精确历史成交价。')
-            .fontSize(10)
-            .fontColor('#9AA0A9')
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(AppConfig.GRAY_TERTIARY)
             .width('100%')
             .margin({ top: 12, bottom: 4 })
         }
@@ -698,8 +708,8 @@ export struct ResultView {
         Button('重播本局')
           .layoutWeight(1)
           .height(46)
-          .fontSize(15)
-          .backgroundColor('#EFF1F5')
+          .fontSize(AppConfig.FS_TITLE)
+          .backgroundColor(AppConfig.BTN_NEUTRAL)
           .fontColor(AppConfig.LIGHT_ACCENT)
           .onClick(() => {
             this.onReplay();
@@ -707,9 +717,9 @@ export struct ResultView {
         Button('返回')
           .layoutWeight(1)
           .height(46)
-          .fontSize(15)
+          .fontSize(AppConfig.FS_TITLE)
           .backgroundColor(AppConfig.COLOR_ACCENT)
-          .fontColor('#12141A')
+          .fontColor(AppConfig.COLOR_TEXT)
           .onClick(() => {
             this.onBack();
           })
@@ -727,10 +737,10 @@ export struct ResultView {
   metricCard(label: string, value: string) {
     Column() {
       Text(label)
-        .fontSize(10)
+        .fontSize(AppConfig.FS_CAPTION)
         .fontColor(AppConfig.COLOR_SUB)
       Text(value)
-        .fontSize(16)
+        .fontSize(AppConfig.FS_BODY)
         .fontWeight(FontWeight.Medium)
         .fontColor(AppConfig.COLOR_TEXT)
         .margin({ top: 5 })
@@ -739,6 +749,6 @@ export struct ResultView {
     .alignItems(HorizontalAlign.Start)
     .padding(14)
     .backgroundColor(AppConfig.COLOR_CARD)
-    .borderRadius(12)
+    .borderRadius(AppConfig.RADIUS_MD)
   }
 }

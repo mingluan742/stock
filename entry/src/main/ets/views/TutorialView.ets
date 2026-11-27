@@ -84,12 +84,12 @@ export struct TutorialView {
       // 顶栏
       Row() {
         Text('新手教程')
-          .fontSize(20)
+          .fontSize(AppConfig.FS_NUM)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppConfig.LIGHT_TEXT)
         Blank()
         Text(`${this.step + 1} / ${STEPS.length}`)
-          .fontSize(12)
+          .fontSize(AppConfig.FS_BODY)
           .fontColor(AppConfig.LIGHT_SUB)
       }
       .width('100%')
@@ -101,8 +101,8 @@ export struct TutorialView {
           Row()
             .width(i === this.step ? 22 : 6)
             .height(6)
-            .borderRadius(3)
-            .backgroundColor(i <= this.step ? AppConfig.LIGHT_ACCENT : '#E3E5EA')
+            .borderRadius(AppConfig.RADIUS_SM)
+            .backgroundColor(i <= this.step ? AppConfig.LIGHT_ACCENT : AppConfig.LINE)
         }, (i: number) => `${i}`)
       }
       .width('100%')
@@ -111,14 +111,14 @@ export struct TutorialView {
       // 正文卡片
       Column() {
         Text(this.title)
-          .fontSize(26)
+          .fontSize(AppConfig.FS_DISPLAY)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppConfig.LIGHT_TEXT)
           .width('100%')
 
         Text(this.body)
-          .fontSize(13)
-          .fontColor('#5A606B')
+          .fontSize(AppConfig.FS_BODY)
+          .fontColor(AppConfig.GRAY_SECONDARY)
           .lineHeight(23)
           .margin({ top: 14 })
           .width('100%')
@@ -127,12 +127,12 @@ export struct TutorialView {
           ForEach(this.bullets, (b: string) => {
             Row() {
               Text('·')
-                .fontSize(15)
+                .fontSize(AppConfig.FS_TITLE)
                 .fontColor(AppConfig.LIGHT_ACCENT)
                 .width(14)
               Text(b)
-                .fontSize(11)
-                .fontColor('#7A808B')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_SECONDARY)
                 .lineHeight(18)
                 .layoutWeight(1)
             }
@@ -146,20 +146,20 @@ export struct TutorialView {
         .alignItems(HorizontalAlign.Start)
 
         Text(this.hint)
-          .fontSize(11)
-          .fontColor('#9A8A66')
+          .fontSize(AppConfig.FS_CAPTION)
+          .fontColor(AppConfig.GRAY_SECONDARY)
           .lineHeight(18)
           .width('100%')
           .padding(12)
           .margin({ top: 18 })
           .backgroundColor(AppConfig.LIGHT_GOLD_BG)
-          .borderRadius(10)
+          .borderRadius(AppConfig.RADIUS_MD)
       }
       .width('100%')
       .padding(22)
       .margin({ left: 24, right: 24, top: 20 })
       .backgroundColor(AppConfig.LIGHT_CARD)
-      .borderRadius(18)
+      .borderRadius(AppConfig.RADIUS_LG)
       .alignItems(HorizontalAlign.Start)
       .shadow({ radius: 16, color: 'rgba(16,24,40,0.06)', offsetX: 0, offsetY: 4 })
 
@@ -171,9 +171,9 @@ export struct TutorialView {
           Button('上一步')
             .layoutWeight(1)
             .height(46)
-            .fontSize(14)
-            .backgroundColor('#EDEFF3')
-            .fontColor('#5A606B')
+            .fontSize(AppConfig.FS_BODY)
+            .backgroundColor(AppConfig.LINE)
+            .fontColor(AppConfig.GRAY_SECONDARY)
             .onClick(() => {
               this.prev();
             })
@@ -181,9 +181,9 @@ export struct TutorialView {
         Button(this.step === STEPS.length - 1 ? '开始练习' : '下一步')
           .layoutWeight(1.6)
           .height(46)
-          .fontSize(15)
+          .fontSize(AppConfig.FS_TITLE)
           .backgroundColor(AppConfig.LIGHT_ACCENT)
-          .fontColor('#FFFFFF')
+          .fontColor(AppConfig.LIGHT_CARD)
           .onClick(() => {
             this.next();
           })
