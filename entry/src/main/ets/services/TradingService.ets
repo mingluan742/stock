@@ -156,6 +156,11 @@ export class TradingService {
     if (amount <= 0) {
       return Result.fail<Account>('借款金额必须大于 0');
     }
+    // 困难档整档关闭借款通道：这里必须挡在金额校验之前，
+    // 否则界面即便误传了金额也会被「超出可借额度（剩余 0）」这种含混提示糊过去
+    if (!this.diff.loanAllowed) {
+      return Result.fail<Account>(`${this.diff.name}难度不开放借款`);
+    }
     if (amount > this.loanAvailable) {
       return Result.fail<Account>(`超出可借额度（剩余 ${Math.round(this.loanAvailable)}）`);
     }
@@ -237,7 +242,10 @@ export class TradingService {
         return Result.fail<Account>(`保证金不足，需 ${Math.round(margin + fee)}`);
       }
       const borrowAmt: number = amount - margin;
-      if (this.debt + borrowAmt > this.diff.initCash * this.diff.maxDebtMultiple) {
+      // 总债务上限的基数只能算「杠杆融资」那部分：
+      // 用 this.debt（含普通借款与利息）会把已借的周转资金重复计入，
+      // 还款时又会出现「还了钱却还是不给融资」的错位
+      if (this.leveragePrincipal + borrowAmt > this.diff.initCash * this.diff.maxDebtMultiple) {
         return Result.fail<Account>('融资金额超出总债务上限');
       }
       this.account.cash += borrowAmt;
@@ -553,7 +561,17 @@ export class TradingService {
   }
 
   /** 剩余可借额度：同时受「普通借款上限」与「总债务上限」约束，两者随难度变化 */
+  /** 当前难度是否开放借款（关闭时可用额度恒为 0） */
+  get loanEnabled(): boolean {
+    return this.diff.loanAllowed;
+  }
+
   get loanAvailable(): number {
+    // 困难档直接封额度：不给 0.8 倍这种「小额借款」的模糊空间，
+    // 界面上一眼看到 0 比看到一个可借小数更清楚
+    if (!this.diff.loanAllowed) {
+      return 0;
+    }
     const byLoanQuota: number = this.diff.initCash * this.diff.maxLoanMultiple - this.loanPrincipal;
     const byDebtCap: number = this.diff.initCash * this.diff.maxDebtMultiple - this.debt;
     const left: number = Math.min(byLoanQuota, byDebtCap);

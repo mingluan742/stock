@@ -224,8 +224,9 @@ export struct TradeView {
     this.debtInterestText = '0.00';
     this.debtPrincipalText = '0';
     this.dailyInterestText = '0';
-    // 可借额度 = 本金 × 本档借款倍数上限
-    this.loanAvailText = this.formatMoney(this.diff.initCash * this.diff.maxLoanMultiple);
+    // 可借额度 = 本金 × 本档借款倍数上限（困难档封额为 0）
+    this.loanAvailText = this.formatMoney(this.diff.loanAllowed
+      ? this.diff.initCash * this.diff.maxLoanMultiple : 0);
     this.sellableText = '2,000';
     this.feeText = '0.00';
     this.introText = '预览模式：未加载真实剧本，数据为示例值，仅用于检查排版。';
@@ -1076,15 +1077,37 @@ export struct TradeView {
 
   // ===== 贷款面板 =====
 
+  /**
+   * 周转资金卡右侧的入口文案。
+   * 困难档禁止借款，但仍保留「还款」入口 —— 从存档恢复到一半的局里可能还留着债，
+   * 一刀切藏掉会让玩家看着负债数字却无处可还。
+   */
+  loanEntryText(): string {
+    if (this.diff.loanAllowed) {
+      return '借款 / 还款 ›';
+    }
+    return this.debtText !== '0.00' ? '仅可还款 ›' : '不可用';
+  }
+
   openLoan(): void {
-    this.loanTip = '';
-    this.loanAmountText = '100000';
+    // 困难档仍然放他进面板：只能看到「不可用」提示和还款入口。
+    // 直接把卡片藏起来会让人以为界面出 bug 了。
+    if (!this.diff.loanAllowed) {
+      this.loanTip = `${this.diff.name}难度不开放借款`;
+    } else {
+      this.loanTip = '';
+      this.loanAmountText = '100000';
+    }
     this.updateLoanPreview();
     this.showLoan = true;
   }
 
   /** 按当前输入预估利息成本 */
   updateLoanPreview(): void {
+    if (!this.diff.loanAllowed) {
+      this.loanPreviewText = '';
+      return;
+    }
     const amt: number = this.parseLoanAmount();
     if (amt <= 0) {
       this.loanPreviewText = '';
@@ -1151,6 +1174,10 @@ export struct TradeView {
   }
 
   confirmBorrow(): void {
+    if (!this.diff.loanAllowed) {
+      this.loanTip = `${this.diff.name}难度不开放借款`;
+      return;
+    }
     const amount: number = this.parseLoanAmount();
     if (amount <= 0) {
       this.loanTip = '请输入有效金额';
@@ -2104,16 +2131,19 @@ export struct TradeView {
               .fontSize(AppConfig.FS_BODY)
               .fontWeight(FontWeight.Medium)
               .fontColor(AppConfig.COLOR_TEXT)
-            Text(`可借额度 ${this.loanAvailText} · 年化 8% 复利`)
+            Text(this.diff.loanAllowed
+              ? `可借额度 ${this.loanAvailText} · 年化 ${Math.round(this.diff.annualRate * 100)}% 复利`
+              : `${this.diff.name}难度不开放借款，只能用自有资金`)
               .fontSize(AppConfig.FS_CAPTION)
-              .fontColor(AppConfig.GRAY_TERTIARY)
+              .fontColor(this.diff.loanAllowed ? AppConfig.GRAY_TERTIARY : AppConfig.DEBT)
               .margin({ top: 2 })
           }
           .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
           Blank()
-          Text('借款 / 还款 ›')
+          Text(this.loanEntryText())
             .fontSize(AppConfig.FS_CAPTION)
-            .fontColor(AppConfig.LIGHT_ACCENT)
+            .fontColor(this.diff.loanAllowed ? AppConfig.LIGHT_ACCENT : AppConfig.GRAY_TERTIARY)
             .padding({ left: 10, right: 6, top: 8, bottom: 8 })
             .onClick(() => {
               this.openLoan();
@@ -2198,9 +2228,9 @@ export struct TradeView {
                 Text('可借额度')
                   .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
-                Text(this.loanAvailText)
+                Text(this.diff.loanAllowed ? this.loanAvailText : '不开放')
                   .fontSize(AppConfig.FS_BODY)
-                  .fontColor(AppConfig.COLOR_TEXT)
+                  .fontColor(this.diff.loanAllowed ? AppConfig.COLOR_TEXT : AppConfig.GRAY_TERTIARY)
                   .margin({ top: 4 })
               }
               .alignItems(HorizontalAlign.End)
@@ -2210,7 +2240,9 @@ export struct TradeView {
             .margin({ top: 16 })
 
             Row() {
-              Text('日息 0.032% · 年化 8% · 每个交易日复利')
+              Text(this.diff.loanAllowed
+                ? `日息 ${(this.diff.annualRate / 250 * 100).toFixed(3)}% · 年化 ${Math.round(this.diff.annualRate * 100)}% · 每个交易日复利`
+                : '本档不开放借款，已有利息仍按日计提')
                 .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.GRAY_TERTIARY)
               Blank()
@@ -2221,79 +2253,101 @@ export struct TradeView {
             .width('100%')
             .margin({ top: 10 })
 
-            Row() {
-              TextInput({ text: this.loanAmountText, placeholder: '金额（元）' })
-                .type(InputType.Number)
-                .layoutWeight(1)
-                .height(44)
-                .fontSize(AppConfig.FS_TITLE)
-                .fontColor(AppConfig.COLOR_TEXT)
-                .placeholderColor(AppConfig.GRAY_TERTIARY)
-                .backgroundColor(AppConfig.FILL)
-                .borderRadius(AppConfig.RADIUS_SM)
-                .onChange((v: string) => {
-                  this.loanAmountText = v;
-                  this.updateLoanPreview();
-                })
-              Text('元')
-                .fontSize(AppConfig.FS_BODY)
-                .fontColor(AppConfig.COLOR_SUB)
-                .margin({ left: 8 })
-            }
-            .width('100%')
-            .margin({ top: 12 })
+            if (this.diff.loanAllowed) {
+              Row() {
+                TextInput({ text: this.loanAmountText, placeholder: '金额（元）' })
+                  .type(InputType.Number)
+                  .layoutWeight(1)
+                  .height(44)
+                  .fontSize(AppConfig.FS_TITLE)
+                  .fontColor(AppConfig.COLOR_TEXT)
+                  .placeholderColor(AppConfig.GRAY_TERTIARY)
+                  .backgroundColor(AppConfig.FILL)
+                  .borderRadius(AppConfig.RADIUS_SM)
+                  .onChange((v: string) => {
+                    this.loanAmountText = v;
+                    this.updateLoanPreview();
+                  })
+                Text('元')
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(AppConfig.COLOR_SUB)
+                  .margin({ left: 8 })
+              }
+              .width('100%')
+              .margin({ top: 12 })
 
-            if (this.loanPreviewText !== '') {
-              Text(this.loanPreviewText)
-                .fontSize(AppConfig.FS_CAPTION)
-                .fontColor(AppConfig.DEBT)
-                .lineHeight(15)
-                .width('100%')
-                .margin({ top: 6 })
-            }
+              if (this.loanPreviewText !== '') {
+                Text(this.loanPreviewText)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.DEBT)
+                  .lineHeight(15)
+                  .width('100%')
+                  .margin({ top: 6 })
+              }
 
-            Row({ space: 8 }) {
-              // 快捷金额按本金的 10% / 20% / 50% 取整，避免硬核档（20 万本金）
-              // 里点「50万」直接超出可借额度这类错位
-              Button(this.quickLoanText(0.1))
-                .layoutWeight(1)
-                .height(34)
-                .fontSize(AppConfig.FS_BODY)
-                .backgroundColor(AppConfig.FILL)
-                .fontColor(AppConfig.GRAY_SECONDARY)
-                .onClick(() => {
-                  this.fillLoan(this.quickLoanValue(0.1));
-                })
-              Button(this.quickLoanText(0.2))
-                .layoutWeight(1)
-                .height(34)
-                .fontSize(AppConfig.FS_BODY)
-                .backgroundColor(AppConfig.FILL)
-                .fontColor(AppConfig.GRAY_SECONDARY)
-                .onClick(() => {
-                  this.fillLoan(this.quickLoanValue(0.2));
-                })
-              Button(this.quickLoanText(0.5))
-                .layoutWeight(1)
-                .height(34)
-                .fontSize(AppConfig.FS_BODY)
-                .backgroundColor(AppConfig.FILL)
-                .fontColor(AppConfig.GRAY_SECONDARY)
-                .onClick(() => {
-                  this.fillLoan(this.quickLoanValue(0.5));
-                })
-              Button('用完额度')
-                .layoutWeight(1.4)
-                .height(34)
-                .fontSize(AppConfig.FS_BODY)
-                .backgroundColor(AppConfig.FILL)
-                .fontColor(AppConfig.LIGHT_ACCENT)
-                .onClick(() => {
-                  this.fillLoanMax();
-                })
+              Row({ space: 8 }) {
+                // 快捷金额按本金的 10% / 20% / 50% 取整，避免小本金档位
+                // 里点「50万」直接超出可借额度这类错位
+                Button(this.quickLoanText(0.1))
+                  .layoutWeight(1)
+                  .height(34)
+                  .fontSize(AppConfig.FS_BODY)
+                  .backgroundColor(AppConfig.FILL)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                  .onClick(() => {
+                    this.fillLoan(this.quickLoanValue(0.1));
+                  })
+                Button(this.quickLoanText(0.2))
+                  .layoutWeight(1)
+                  .height(34)
+                  .fontSize(AppConfig.FS_BODY)
+                  .backgroundColor(AppConfig.FILL)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                  .onClick(() => {
+                    this.fillLoan(this.quickLoanValue(0.2));
+                  })
+                Button(this.quickLoanText(0.5))
+                  .layoutWeight(1)
+                  .height(34)
+                  .fontSize(AppConfig.FS_BODY)
+                  .backgroundColor(AppConfig.FILL)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                  .onClick(() => {
+                    this.fillLoan(this.quickLoanValue(0.5));
+                  })
+                Button('用完额度')
+                  .layoutWeight(1.4)
+                  .height(34)
+                  .fontSize(AppConfig.FS_BODY)
+                  .backgroundColor(AppConfig.FILL)
+                  .fontColor(AppConfig.LIGHT_ACCENT)
+                  .onClick(() => {
+                    this.fillLoanMax();
+                  })
+              }
+              .width('100%')
+              .margin({ top: 10 })
+            } else {
+              // 禁止借款档位：把输入框和快捷金额整块换成说明，
+              // 避免留一堆点了没反应的按钮
+              Column() {
+                Text('本档只给自有资金')
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(AppConfig.DEBT)
+                Text('困难难度关闭周转借款，仓位只能靠自己那 20 万。已产生的负债仍可正常归还。')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
+                  .lineHeight(17)
+                  .margin({ top: 6 })
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .padding(12)
+              .margin({ top: 12 })
+              .backgroundColor(AppConfig.FILL)
+              .borderRadius(AppConfig.RADIUS_SM)
             }
-            .width('100%')
-            .margin({ top: 10 })
 
             if (this.loanTip !== '') {
               Text(this.loanTip)
@@ -2302,28 +2356,43 @@ export struct TradeView {
                 .margin({ top: 8 })
             }
 
-            Row({ space: 10 }) {
-              Button('借入')
-                .layoutWeight(1)
-                .height(46)
-                .fontSize(AppConfig.FS_TITLE)
-                .backgroundColor(AppConfig.COLOR_ACCENT)
-                .fontColor(AppConfig.COLOR_TEXT)
-                .onClick(() => {
-                  this.confirmBorrow();
-                })
-              Button('还款')
-                .layoutWeight(1)
+            if (this.diff.loanAllowed) {
+              Row({ space: 10 }) {
+                Button('借入')
+                  .layoutWeight(1)
+                  .height(46)
+                  .fontSize(AppConfig.FS_TITLE)
+                  .backgroundColor(AppConfig.COLOR_ACCENT)
+                  .fontColor(AppConfig.COLOR_TEXT)
+                  .onClick(() => {
+                    this.confirmBorrow();
+                  })
+                Button('还款')
+                  .layoutWeight(1)
+                  .height(46)
+                  .fontSize(AppConfig.FS_TITLE)
+                  .backgroundColor(AppConfig.BTN_NEUTRAL)
+                  .fontColor(AppConfig.COLOR_TEXT)
+                  .onClick(() => {
+                    this.confirmRepay();
+                  })
+              }
+              .width('100%')
+              .margin({ top: 16 })
+            } else {
+              // 只留还款：还款金额直接按负债总额给满，少一步输入
+              Button('结清负债')
+                .width('100%')
                 .height(46)
                 .fontSize(AppConfig.FS_TITLE)
                 .backgroundColor(AppConfig.BTN_NEUTRAL)
                 .fontColor(AppConfig.COLOR_TEXT)
+                .margin({ top: 16 })
                 .onClick(() => {
+                  this.loanAmountText = `${Math.ceil(AppContext.getTrading().debt)}`;
                   this.confirmRepay();
                 })
             }
-            .width('100%')
-            .margin({ top: 16 })
           }
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })

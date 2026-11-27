@@ -102,7 +102,7 @@ export struct DifficultyPanel {
       }
       .width('100%')
 
-      // 参数明细：五行全部内联取值，不走 @Builder
+      // 参数明细：全部内联取值，不走 @Builder（@Builder 参数是值拷贝，不会随状态刷新）
       Column() {
         Row() {
           Text('行情节奏').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
@@ -154,6 +154,18 @@ export struct DifficultyPanel {
           Text(this.pct(this.cur().annualRate))
             .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
             .fontColor(AppConfig.DEBT)
+        }
+        .width('100%').height(30)
+
+        Divider().color(AppConfig.LIGHT_LINE)
+
+        // 借款开关：困难档这一行会变成红色的「禁止」，是这一档最直观的区别之一
+        Row() {
+          Text('周转借款').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
+          Blank()
+          Text(this.cur().loanAllowed ? `可借 ${this.wan(this.cur().initCash * this.cur().maxLoanMultiple)}` : '禁止')
+            .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
+            .fontColor(this.cur().loanAllowed ? AppConfig.LIGHT_TEXT : AppConfig.COLOR_UP)
         }
         .width('100%').height(30)
       }

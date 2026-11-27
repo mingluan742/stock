@@ -12,7 +12,9 @@
  *    反向波动 1% 就可能被强平，是「给你刀，也给你绳子」。
  * 4. 预警 / 强平线：T1 净资产跌到 20% 才强制平仓，T3 跌到 40% 就爆。
  * 5. 融资利息：T1 年化 4%，T3 年化 15%。拿杠杆扛整段剧本的成本天差地别。
- * 6. 最大借款：T1 可借 3 倍本金，T3 只给 0.8 倍 —— 破产前来不及翻本。
+ * 6. 最大借款：T1 可借 3 倍本金，T2 可借 2 倍；**T3（困难）完全不开放借款**。
+ *    困难档只给自有资金 + 杠杆融资，没有「借一笔周转」这条退路，
+ *    亏了就是亏了，逼玩家从一开始就把仓位算准。
  *
  * 存档兼容：SaveSnapshot.difficulty 缺省时按 T2（标准）恢复，
  * 老存档继续推进不会报错。
@@ -32,6 +34,12 @@ export interface DifficultyConfig {
   initCash: number;
   /** 杠杆倍数上限 */
   maxLeverage: number;
+  /**
+   * 是否开放「周转资金」借款。
+   * false 时 borrow() 直接拒绝、可借额度恒为 0、交易页的周转资金卡置灰；
+   * 杠杆融资（buy 时按倍数配资）是另一套通道，不受此开关影响。
+   */
+  loanAllowed: boolean;
   /** 借款额度上限（相对初始本金的倍数） */
   maxLoanMultiple: number;
   /** 总债务上限（相对初始本金的倍数，含杠杆融资） */
@@ -59,6 +67,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     tickMs: 1200,
     initCash: 1000000,
     maxLeverage: 10,
+    loanAllowed: true,
     maxLoanMultiple: 3,
     maxDebtMultiple: 15,
     warnRatio: 0.2,
@@ -73,6 +82,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     tickMs: 780,
     initCash: 500000,
     maxLeverage: 20,
+    loanAllowed: true,
     maxLoanMultiple: 2,
     maxDebtMultiple: 10,
     warnRatio: 0.25,
@@ -88,7 +98,11 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     initCash: 200000,
     // 杠杆给到 50 倍，但强平线同时抬到 40%，是一把双刃刀
     maxLeverage: 50,
-    maxLoanMultiple: 0.8,
+    // 困难档**禁止借款**：只剩自有资金和杠杆融资两条路。
+    // 借款额度与总债务倍数在这里只是形式值（额度已被 loanAllowed 压成 0），
+    // 真正约束杠杆融资的是 maxDebtMultiple。
+    loanAllowed: false,
+    maxLoanMultiple: 0,
     maxDebtMultiple: 5,
     warnRatio: 0.35,
     liquidateRatio: 0.4,
