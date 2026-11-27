@@ -101,6 +101,37 @@ export class TradingService {
 
   private singlePos: Position | null = null;
 
+  /**
+   * 交易闸门：本局结束（手动/剧本播完/爆仓）后必须关掉。
+   *
+   * 为什么放在服务层而不是只在界面上 disable 按钮：
+   * 对局结束后行情停在最后一根 K 线，净资产已经定格并写进战绩。
+   * 此时只要还能下单一笔，玩家就能拿「已知的终局价格」稳赚，
+   * 战绩与排行榜都会被污染。界面是三道口子（展开态、收起态、一键平仓），
+   * 任何一处漏写 disable 都会失守 —— 服务层兜底才关得住。
+   */
+  private closed: boolean = false;
+
+  /** 关闭本局交易（结束时调用） */
+  closeTrading(): void {
+    this.closed = true;
+  }
+
+  /** 重新开闸（开新一局时调用，不动账户数据） */
+  openTrading(): void {
+    this.closed = false;
+  }
+
+  /** 本局是否已关闭交易 */
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  /** 下单前的统一校验：返回 null 表示放行 */
+  private guardClosed(): string | null {
+    return this.closed ? '本局已结束，不能再交易' : null;
+  }
+
   /** 把孥位写回主账户（单标的模式专用） */
   private syncSingle(): void {
     if (this.positions === null && this.singlePos !== null) {
@@ -215,6 +246,10 @@ export class TradingService {
    * stockId：多标的模式指定目标股票，单标的传 null
    */
   buy(price: number, qty: number, dayRatio: number, leverage: number = 1, stockId: string | null = null): Result<Account> {
+    const closedMsg: string | null = this.guardClosed();
+    if (closedMsg !== null) {
+      return Result.fail<Account>(closedMsg);
+    }
     if (price <= 0) {
       return Result.fail<Account>('行情未就绪');
     }
@@ -291,6 +326,10 @@ export class TradingService {
 
   /** 卖出：跌停封板不可卖，持仓/T+1/做空规则校验 */
   sell(price: number, qty: number, dayRatio: number, stockId: string | null = null): Result<Account> {
+    const closedMsg: string | null = this.guardClosed();
+    if (closedMsg !== null) {
+      return Result.fail<Account>(closedMsg);
+    }
     if (price <= 0) {
       return Result.fail<Account>('行情未就绪');
     }
@@ -693,6 +732,8 @@ export class TradingService {
 
   /** 重开剧本时重置账户（本金跟随当前难度） */
   reset(): void {
+    // 新一局必须把交易闸门重新打开，否则重开会一直下不了单
+    this.closed = false;
     this.account = new Account(this.diff.initCash);
     this.todayBought = 0;
     this.lastDate = '';

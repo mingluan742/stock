@@ -451,6 +451,11 @@ export struct TradeView {
         this.currentPrice = bar.price;
       }
       this.bankrupt = AppContext.getTrading().netAsset(this.currentPrice) <= 0;
+      // 恢复出来就是爆仓档的存档，闸门要重新关上（applyLoaded 刚把它打开了）
+      if (this.bankrupt) {
+        AppContext.getTrading().closeTrading();
+        this.closeOrderPanel();
+      }
       AppContext.getTrading().updateNetTracking(this.currentPrice);
       this.syncMarketText();
       this.syncAccount();
@@ -467,6 +472,11 @@ export struct TradeView {
     this.stopPlay();
     this.paused = true;
     this.finished = true;
+    // 关交易闸门：界面 disable + 服务层兜底，双保险
+    AppContext.getTrading().closeTrading();
+    // 展开态直接收起，玩家结束那一刻如果正开着下单面板，
+    // 收起来比"留一个灰掉的按钮"更清楚地表达「这局打完了」
+    this.closeOrderPanel();
     this.progressText = '已手动结束';
     SaveService.clear();
     this.finishRound();
@@ -519,6 +529,12 @@ export struct TradeView {
       this.currentPrice = bar.price;
     }
     this.finished = false;
+    // 新一局开闸：只开交易闸门，不动账户。
+    // （上面的 setRules / reset 已经按剧本规则重置过账户，这里不能再 reset 一次）
+    AppContext.getTrading().openTrading();
+    // 上一局结束时的收起状态要复位，否则新一局还停在上局"打完了"的样子
+    this.orderExpanded = false;
+    this.tradeTip = '';
     this.syncValuationPrices();
     AppContext.getTrading().updateNetTracking(this.currentPrice);
     this.syncMarketText();
@@ -605,6 +621,9 @@ export struct TradeView {
     this.finished = false;
     this.paused = false;
     this.roundCounted = false;
+    // loadRandom 走 applyLoaded 已经复位过面板；历史剧本走这里，要自己复位
+    this.orderExpanded = false;
+    this.tradeTip = '';
     if (this.mode === 'random' && this.stockTabs.length > 0) {
       this.activeStockId = this.stockTabs[0].id;
       AppContext.getMarket().selectStock(this.activeStockId);
@@ -655,6 +674,8 @@ export struct TradeView {
       this.paused = true;
       if (trading.netAsset(bar.price) <= 0) {
         this.bankrupt = true;
+        trading.closeTrading();
+        this.closeOrderPanel();
         this.progressText = '已爆仓';
         this.showTip('触及维护保证金线，强平后资不抵债，已爆仓（负债已核销）');
         SaveService.clear();
@@ -667,6 +688,7 @@ export struct TradeView {
     if (!this.bankrupt && trading.netAsset(bar.price) <= 0) {
       this.bankrupt = true;
       this.liquidated = true;
+      trading.closeTrading();
       // 爆仓时强制结清剩余持仓并核销债务，避免"已爆仓却仍欠巨债"；
       // 若已无持仓/无债务，两个调用都是无害空操作
       this.liquidateAll(bar.price);
@@ -674,6 +696,7 @@ export struct TradeView {
       this.syncValuationPrices();
       this.syncAccount();
       this.paused = true;
+      this.closeOrderPanel();
       this.progressText = '已爆仓';
       this.showTip('净资产归零，已爆仓（负债已核销）');
       SaveService.clear();
@@ -688,6 +711,9 @@ export struct TradeView {
     if (market.finished) {
       this.finished = true;
       this.stopPlay();
+      // 剧本播完同样是「局终」，一并关掉交易闸门
+      trading.closeTrading();
+      this.closeOrderPanel();
       this.progressText = '剧本终结';
       SaveService.clear();
     }
@@ -1151,8 +1177,32 @@ export struct TradeView {
     }
   }
 
+  /** 本局不能再交易时的界面收尾：收起下单面板、清掉旧提示 */
+  closeOrderPanel(): void {
+    this.orderExpanded = false;
+    this.tradeTip = '';
+  }
+
+  /**
+   * 本局是否已经不能下单。
+   * 结束（手动 / 剧本播完）与爆仓都要锁死开仓入口：
+   * 否则行情停了、净资产已经定格，还能继续买卖就是纯送钱给玩家。
+   */
+  isTradingClosed(): boolean {
+    return this.finished || this.bankrupt;
+  }
+
+  /** 下单被拦时的统一提示（顺带把焦点指向复盘入口） */
+  warnClosed(): void {
+    this.tradeTip = this.bankrupt ? '本局已爆仓，不能继续交易' : '本局已结束，点「查看结算复盘」查看战绩';
+  }
+
   /** 买入：空头时先平空，多头时加仓 */
   confirmBuy(): void {
+    if (this.isTradingClosed()) {
+      this.warnClosed();
+      return;
+    }
     const qty: number = this.previewBuyQty();
     if (qty <= 0) {
       this.tradeTip = '请填写保证金，并确认行情已就绪';
@@ -1174,6 +1224,10 @@ export struct TradeView {
 
   /** 卖出：多头时平多（受 T+1），空头时加空，无持仓时开空 */
   confirmSell(): void {
+    if (this.isTradingClosed()) {
+      this.warnClosed();
+      return;
+    }
     const t = AppContext.getTrading();
     const qty: number = this.previewSellQty();
     if (qty <= 0) {
@@ -1205,6 +1259,10 @@ export struct TradeView {
 
   /** 一键平仓：多头全卖，空头全买回 */
   closeAll(): void {
+    if (this.isTradingClosed()) {
+      this.warnClosed();
+      return;
+    }
     const t = AppContext.getTrading();
     const sid: string | null = this.stockId();
     const shares: number = t.shares(sid);
@@ -1913,7 +1971,7 @@ export struct TradeView {
               Blank()
               Text('一键平仓')
                 .fontSize(AppConfig.FS_CAPTION)
-                .fontColor(AppConfig.LIGHT_ACCENT)
+                .fontColor(this.isTradingClosed() ? AppConfig.GRAY_TERTIARY : AppConfig.LIGHT_ACCENT)
                 .padding({ top: 6, bottom: 2, left: 8 })
                 .onClick(() => {
                   this.closeAll();
@@ -1930,6 +1988,8 @@ export struct TradeView {
                 .backgroundColor(AppConfig.UP_SOFT)
                 .fontColor(AppConfig.UP_TEXT)
                 .borderRadius(AppConfig.RADIUS_MD)
+                .enabled(!this.isTradingClosed())
+                .opacity(this.isTradingClosed() ? 0.4 : 1)
                 .onClick(() => {
                   this.confirmBuy();
                 })
@@ -1940,6 +2000,8 @@ export struct TradeView {
                 .backgroundColor(AppConfig.DOWN_SOFT)
                 .fontColor(AppConfig.DOWN_TEXT)
                 .borderRadius(AppConfig.RADIUS_MD)
+                .enabled(!this.isTradingClosed())
+                .opacity(this.isTradingClosed() ? 0.4 : 1)
                 .onClick(() => {
                   this.confirmSell();
                 })
@@ -1993,6 +2055,8 @@ export struct TradeView {
               .fontColor(AppConfig.UP_TEXT)
               .borderRadius(AppConfig.RADIUS_MD)
               .margin({ left: 2 })
+              .enabled(!this.isTradingClosed())
+              .opacity(this.isTradingClosed() ? 0.4 : 1)
               .onClick(() => {
                 this.confirmBuy();
               })
@@ -2004,6 +2068,8 @@ export struct TradeView {
               .fontColor(AppConfig.DOWN_TEXT)
               .borderRadius(AppConfig.RADIUS_MD)
               .margin({ left: 8 })
+              .enabled(!this.isTradingClosed())
+              .opacity(this.isTradingClosed() ? 0.4 : 1)
               .onClick(() => {
                 this.confirmSell();
               })
