@@ -84,105 +84,108 @@ export struct HistoryView {
   }
 
   build() {
+    // 单一根节点：列表铺底、难度弹层浮在上面。
+    // build() 只能有一个根组件，弹层必须嵌在这个 Stack 里，
+    // 不能和列表 Column 平级并列，否则编译报 10905210。
     Stack({ alignContent: Alignment.TopStart }) {
-    Column() {
-      // 顶栏：返回 + 标题
-      Row() {
-        Text('‹')
-          .fontSize(AppConfig.FS_DISPLAY)
-          .fontColor(AppConfig.GRAY_SECONDARY)
-          .width(26)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            this.onBack();
-          })
-        Text('历史剧本')
-          .fontSize(AppConfig.FS_NUM)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppConfig.LIGHT_TEXT)
-          .margin({ left: 4 })
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 16 })
-
-      Text('真实发生过的市场，重来一遍，看看当年的人经历了什么')
-        .fontSize(AppConfig.FS_CAPTION)
-        .fontColor(AppConfig.LIGHT_SUB)
+      Column() {
+        // 顶栏：返回 + 标题
+        Row() {
+          Text('‹')
+            .fontSize(AppConfig.FS_DISPLAY)
+            .fontColor(AppConfig.GRAY_SECONDARY)
+            .width(26)
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              this.onBack();
+            })
+          Text('历史剧本')
+            .fontSize(AppConfig.FS_NUM)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppConfig.LIGHT_TEXT)
+            .margin({ left: 4 })
+        }
         .width('100%')
-        .padding({ left: 20, right: 20, top: 8 })
+        .padding({ left: 16, right: 16, top: 16 })
 
-      if (this.loading) {
-        Text('剧本加载中…')
-          .fontSize(AppConfig.FS_BODY)
+        Text('真实发生过的市场，重来一遍，看看当年的人经历了什么')
+          .fontSize(AppConfig.FS_CAPTION)
           .fontColor(AppConfig.LIGHT_SUB)
-          .margin({ top: 24, left: 20 })
           .width('100%')
-      }
+          .padding({ left: 20, right: 20, top: 8 })
 
-      List() {
-        ForEach(this.items, (item: ScenarioItem) => {
-          ListItem() {
-            Column() {
-              Row() {
-                Text(item.name)
-                  .fontSize(AppConfig.FS_TITLE)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(AppConfig.LIGHT_TEXT)
-                Blank()
-                Text(`${item.eventCount} 个历史事件`)
+        if (this.loading) {
+          Text('剧本加载中…')
+            .fontSize(AppConfig.FS_BODY)
+            .fontColor(AppConfig.LIGHT_SUB)
+            .margin({ top: 24, left: 20 })
+            .width('100%')
+        }
+
+        List() {
+          ForEach(this.items, (item: ScenarioItem) => {
+            ListItem() {
+              Column() {
+                Row() {
+                  Text(item.name)
+                    .fontSize(AppConfig.FS_TITLE)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(AppConfig.LIGHT_TEXT)
+                  Blank()
+                  Text(`${item.eventCount} 个历史事件`)
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.LIGHT_ACCENT)
+                }
+                .width('100%')
+
+                Text(`${item.era} · ${item.benchmark}`)
                   .fontSize(AppConfig.FS_CAPTION)
-                  .fontColor(AppConfig.LIGHT_ACCENT)
+                  .fontColor(AppConfig.LIGHT_SUB)
+                  .margin({ top: 6 })
+
+                Text(item.ruleText)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
+                  .margin({ top: 4 })
               }
               .width('100%')
-
-              Text(`${item.era} · ${item.benchmark}`)
-                .fontSize(AppConfig.FS_CAPTION)
-                .fontColor(AppConfig.LIGHT_SUB)
-                .margin({ top: 6 })
-
-              Text(item.ruleText)
-                .fontSize(AppConfig.FS_CAPTION)
-                .fontColor(AppConfig.GRAY_TERTIARY)
-                .margin({ top: 4 })
+              .alignItems(HorizontalAlign.Start)
+              .padding(16)
+              .backgroundColor(AppConfig.LIGHT_CARD)
+              .borderRadius(AppConfig.RADIUS_MD)
+              .shadow({ radius: 12, color: 'rgba(16,24,40,0.05)', offsetX: 0, offsetY: 3 })
+              .onClick(() => {
+                this.enter(item);
+              })
             }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding(16)
-            .backgroundColor(AppConfig.LIGHT_CARD)
-            .borderRadius(AppConfig.RADIUS_MD)
-            .shadow({ radius: 12, color: 'rgba(16,24,40,0.05)', offsetX: 0, offsetY: 3 })
-            .onClick(() => {
-              this.enter(item);
-            })
-          }
-          .margin({ bottom: 12 })
-        }, (item: ScenarioItem) => item.id)
+            .margin({ bottom: 12 })
+          }, (item: ScenarioItem) => item.id)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 20, right: 20, top: 16 })
+        .scrollBar(BarState.Off)
       }
       .width('100%')
-      .layoutWeight(1)
-      .padding({ left: 20, right: 20, top: 16 })
-      .scrollBar(BarState.Off)
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(AppConfig.LIGHT_BG)
-    }
+      .height('100%')
+      .backgroundColor(AppConfig.LIGHT_BG)
 
-    // 难度弹层：铺满整页盖在列表上
-    if (this.pendingId !== '') {
-      DifficultySheet({
-        scenarioName: this.pendingName,
-        onCancel: () => {
-          this.pendingId = '';
-          this.pendingName = '';
-        },
-        onConfirm: (index: number) => {
-          const id: string = this.pendingId;
-          this.pendingId = '';
-          this.pendingName = '';
-          this.onSelect(id, index);
-        }
-      })
+      // 难度弹层：铺满整页盖在列表上
+      if (this.pendingId !== '') {
+        DifficultySheet({
+          scenarioName: this.pendingName,
+          onCancel: () => {
+            this.pendingId = '';
+            this.pendingName = '';
+          },
+          onConfirm: (index: number) => {
+            const id: string = this.pendingId;
+            this.pendingId = '';
+            this.pendingName = '';
+            this.onSelect(id, index);
+          }
+        })
+      }
     }
     .width('100%')
     .height('100%')
