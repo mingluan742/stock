@@ -2,6 +2,7 @@ import { AppConfig } from '../config/AppConfig';
 import { AppContext } from '../core/AppContext';
 import { AchievementItem } from '../models/Achievement';
 import { KLine } from '../models/KLine';
+import { RoundRecord } from '../models/Record';
 import { TradeRecord } from '../models/TradeRecord';
 import { AiService, ReviewInput } from '../services/AiService';
 
@@ -152,8 +153,49 @@ export struct ResultView {
 
     this.buildFlows();
     this.newItems = AppContext.getAchievements().sessionUnlocked();
+    // 战绩在 TradeView.finishRound 里已经写好一条了，这里把结算页才有的
+    // 结构化评价回填进去（战绩列表要显示它，不依赖玩家有没有生成 AI 点评）
+    this.syncRecordVerdict();
     this.hasKey = AiService.hasKey;
     this.drawEquity();
+  }
+
+  /**
+   * 找到本局刚写入的那条战绩并回填评价。
+   * 判定方式：取「最近一条同场景、同难度、且还没来得及写评价」的记录。
+   * 不用传 id 是为了避免在 App 页多开一个路由参数；
+   * 刚结束的这一局必然是 finishedAt 最大的一条。
+   */
+  private currentRecordId(): string {
+    const list: RoundRecord[] = AppContext.getRecords().list();
+    for (const r of list) {
+      if (r.pinned) {
+        continue;
+      }
+      if (r.scenarioId !== this.scenarioId || r.mode !== this.mode) {
+        continue;
+      }
+      return r.id;
+    }
+    return '';
+  }
+
+  syncRecordVerdict(): void {
+    if (this.verdictText === '') {
+      return;
+    }
+    const id: string = this.currentRecordId();
+    if (id !== '') {
+      AppContext.getRecords().updateVerdict(id, this.verdictText);
+    }
+  }
+
+  /** AI 点评生成完立刻回写战绩，战绩页才能看到这段评价 */
+  syncRecordAi(text: string): void {
+    const id: string = this.currentRecordId();
+    if (id !== '') {
+      AppContext.getRecords().updateAiComment(id, text);
+    }
   }
 
   buildFlows(): void {
@@ -219,6 +261,8 @@ export struct ResultView {
       };
       const text: string = await AiService.review(input);
       this.aiText = text;
+      // 战绩里也要留下这段点评，否则退出结算页就再也看不到了
+      this.syncRecordAi(text);
     } catch (err) {
       const e = err as Error;
       this.aiError = `AI 点评失败：${e.message}`;

@@ -8,6 +8,7 @@ import { LiveRandomMarket } from '../services/RandomScenarioService';
 import { Account } from '../models/Account';
 import { AchievementContext, AchievementDef } from '../models/Achievement';
 import { KLine } from '../models/KLine';
+import { RoundRecord } from '../models/Record';
 import { ScenarioData, StockSpec } from '../models/Scenario';
 import { ScenarioEvent } from '../models/ScenarioEvent';
 import { DIFF_NORMAL, DifficultyConfig, difficultyAt } from '../models/Difficulty';
@@ -664,8 +665,61 @@ export struct TradeView {
       return;
     }
     this.roundCounted = true;
-    const gained: AchievementDef[] = AppContext.getAchievements().finishRound(this.buildAchievementContext());
+    const ctx: AchievementContext = this.buildAchievementContext();
+    // 战绩与成就共用同一份上下文、同一个「每局只算一次」的闸门。
+    // 绝对不能挪到结算页去写：结算页每次进入都会重跑 loadData，会重复记一局。
+    this.saveRecord(ctx);
+    const gained: AchievementDef[] = AppContext.getAchievements().finishRound(ctx);
     this.notifyAchievements(gained);
+  }
+
+  /**
+   * 写入一条历史战绩。
+   * 场景名与难度名都要落中文，不能只存 id —— 以后改名了老记录会跟着变。
+   */
+  saveRecord(ctx: AchievementContext): void {
+    const market = AppContext.getMarket();
+    const trading = AppContext.getTrading();
+    const meta = market.meta;
+    const diff = this.diff;
+    const initCash: number = trading.initCash;
+    const base: number = initCash > 0 ? initCash : diff.initCash;
+    const rate: number = (ctx.netAsset - base) / base;
+
+    // 同期标的涨跌：用整段行情首尾价算，「什么都不做」的参照线
+    let bench: number = 0;
+    const prices: number[] = market.historyPrices();
+    if (prices.length >= 2 && prices[0] > 0) {
+      bench = (prices[prices.length - 1] - prices[0]) / prices[0];
+    }
+
+    const now: number = Date.now();
+    const rec: RoundRecord = {
+      id: `${now}-${Math.floor(Math.random() * 10000)}`,
+      finishedAt: now,
+      mode: this.mode,
+      scenarioId: this.scenarioId,
+      scenarioName: meta === null ? (this.mode === 'random' ? '随机模拟' : '历史剧本') : meta.name,
+      difficultyId: diff.id,
+      difficultyName: diff.name,
+      initCash: base,
+      netAsset: ctx.netAsset,
+      returnRate: rate,
+      maxDrawdown: ctx.maxDrawdown,
+      verdict: '',
+      aiComment: '',
+      benchDiff: (rate - bench) * 100,
+      tradeCount: ctx.tradeCount,
+      winRate: ctx.winRate,
+      maxLeverage: ctx.maxLeverage,
+      totalBorrowed: ctx.totalBorrowed,
+      dayIndex: ctx.dayIndex,
+      totalDays: ctx.totalDays,
+      bankrupt: ctx.bankrupt,
+      pinned: false,
+      pinnedAt: 0
+    };
+    AppContext.getRecords().add(rec);
   }
 
   syncMarketText(): void {

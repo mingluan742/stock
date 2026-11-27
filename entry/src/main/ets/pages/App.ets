@@ -6,6 +6,7 @@ import { AchievementView } from '../views/AchievementView';
 import { HistoryView } from '../views/HistoryView';
 import { HomeView } from '../views/HomeView';
 import { RateView } from '../views/RateView';
+import { RecordView } from '../views/RecordView';
 import { ResultView } from '../views/ResultView';
 import { SettingsView } from '../views/SettingsView';
 import { TradeView } from '../views/TradeView';
@@ -93,6 +94,9 @@ struct App {
           onGoAchievement: () => {
             this.view = 'achievement';
           },
+          onGoRecord: () => {
+            this.view = 'record';
+          },
           onGoTutorial: () => {
             this.view = 'tutorial';
           },
@@ -122,6 +126,13 @@ struct App {
           .transition(this.pageEffect())
       } else if (this.view === 'achievement') {
         AchievementView({
+          onBack: () => {
+            this.view = 'home';
+          }
+        })
+          .transition(this.pageEffect())
+      } else if (this.view === 'record') {
+        RecordView({
           onBack: () => {
             this.view = 'home';
           }

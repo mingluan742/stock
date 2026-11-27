@@ -4,6 +4,7 @@ import { SaveService, SaveSnapshot } from '../core/SaveService';
 import { DifficultyPanel } from '../components/DifficultyPanel';
 import { DIFFICULTIES } from '../models/Difficulty';
 import { DifficultyService } from '../services/DifficultyService';
+import { RecordService } from '../services/RecordService';
 
 /**
  * 主界面（明亮主题）：
@@ -22,6 +23,8 @@ export struct HomeView {
   onResume: () => void = () => {};
   /** 进入成就页 */
   onGoAchievement: () => void = () => {};
+  /** 进入战绩页 */
+  onGoRecord: () => void = () => {};
   /** 重看新手教程 */
   onGoTutorial: () => void = () => {};
   /** 模型设置 */
@@ -33,6 +36,8 @@ export struct HomeView {
   @State resumeTitle: string = '';
   @State resumeInfo: string = '';
   @State achText: string = '';
+  /** 战绩摘要，如「最近 6 · 收藏 2」 */
+  @State recordText: string = '';
   /** 当前选中的难度档位（0 休闲 / 1 标准 / 2 硬核） */
   @State difficultyIndex: number = 1;
   /** 难度面板是否展开 */
@@ -49,6 +54,10 @@ export struct HomeView {
     this.loadResumeInfo();
     const svc = AppContext.getAchievements();
     this.achText = `${svc.unlockedCount} / ${svc.totalCount}`;
+    const rec: RecordService = AppContext.getRecords();
+    const rc: number = rec.recentCount;
+    const pc: number = rec.pinnedCount;
+    this.recordText = rc + pc === 0 ? '暂无战绩' : `最近 ${rc} · 收藏 ${pc}`;
   }
 
   /** 选择难度：立即写入全局 + 持久化，三个模拟下次进入都按这一档 */
@@ -332,6 +341,34 @@ export struct HomeView {
       .borderRadius(AppConfig.RADIUS_MD)
       .onClick(() => {
         this.onGoAchievement();
+      })
+
+      // 入口 5：战绩（细条）
+      Row() {
+        Text('≡')
+          .fontSize(AppConfig.FS_TITLE)
+          .fontColor(AppConfig.LIGHT_ACCENT)
+        Text('战绩')
+          .fontSize(AppConfig.FS_BODY)
+          .fontColor(AppConfig.LIGHT_TEXT)
+          .margin({ left: 8 })
+        Blank()
+        Text(this.recordText)
+          .fontSize(AppConfig.FS_CAPTION)
+          .fontColor(AppConfig.LIGHT_SUB)
+        Text('›')
+          .fontSize(AppConfig.FS_NUM)
+          .fontColor(AppConfig.GRAY_TERTIARY)
+          .margin({ left: 6 })
+      }
+      .width('100%')
+      .height(52)
+      .padding({ left: 16, right: 14 })
+      .margin({ top: 10 })
+      .backgroundColor(AppConfig.LIGHT_CARD)
+      .borderRadius(AppConfig.RADIUS_MD)
+      .onClick(() => {
+        this.onGoRecord();
       })
 
       Row({ space: 18 }) {

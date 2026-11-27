@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../core/AppContext';
 import { DifficultyService } from '../services/DifficultyService';
+import { RecordService } from '../services/RecordService';
 
 const DOMAIN = 0x0000;
 
@@ -19,6 +20,8 @@ export default class EntryAbility extends UIAbility {
     try {
       PersistentStorage.persistProp('stock_snapshot', '');
       PersistentStorage.persistProp('stock_achievements', '');
+      // 历史战绩 + 收藏（最近 10 局 / 收藏 10 局）——漏了这行不会报错，只会静默丢数据
+      PersistentStorage.persistProp(RecordService.KEY, '');
       PersistentStorage.persistProp('stock_tutorial', '');
       // 主页选择的难度档位（0 休闲 / 1 标准 / 2 硬核），三个模拟共用
       PersistentStorage.persistProp(DifficultyService.STORAGE_KEY, 1);

@@ -3,6 +3,7 @@ import { BuiltinScenarioSource } from '../repository/BuiltinScenarioSource';
 import { AchievementService } from '../services/AchievementService';
 import { MarketService } from '../services/MarketService';
 import { RandomScenarioService } from '../services/RandomScenarioService';
+import { RecordService } from '../services/RecordService';
 import { TradingService } from '../services/TradingService';
 
 /**
@@ -14,6 +15,7 @@ export class AppContext {
   private static tradingService: TradingService | null = null;
   private static randomService: RandomScenarioService | null = null;
   private static achievementService: AchievementService | null = null;
+  private static recordService: RecordService | null = null;
 
   /** 应用启动时调用一次；重复调用安全 */
   static init(rm: resourceManager.ResourceManager): void {
@@ -52,5 +54,13 @@ export class AppContext {
       AppContext.achievementService = new AchievementService();
     }
     return AppContext.achievementService;
+  }
+
+  /** 历史战绩与收藏（最近 10 局 + 收藏 10 局，两条独立容量线） */
+  static getRecords(): RecordService {
+    if (AppContext.recordService === null) {
+      AppContext.recordService = new RecordService();
+    }
+    return AppContext.recordService;
   }
 }
