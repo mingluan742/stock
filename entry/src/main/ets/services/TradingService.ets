@@ -31,6 +31,8 @@ export interface AccountSnapshot {
   maxDrawdown?: number;
   /** 多标的：每只股票的持仓（旧存档缺失） */
   positions?: Record<string, Position>;
+  /** 本局累计外部注资（旧存档缺失） */
+  injected?: number;
 }
 
 /** 涨跌停判定容差：达到限制的 95% 视为封板 */
@@ -203,6 +205,34 @@ export class TradingService {
     this.loanPrincipal += amount;
     this.totalBorrowedValue += amount;
     return Result.success(this.account);
+  }
+
+  /**
+   * 外部注资：玩家自己从口袋掏钱追加保证金。
+   *
+   * 与 borrow 的关键区别：**不计入债务、不产生利息**。
+   * 这笔钱是玩家追加的本金，净资产会真正上升（现金 +N，债务不变）。
+   *
+   * 为什么不能用「用可用余额还债」代替：现金和债务同时 -N，
+   * 净资产纹丝不动，等于白折腾。只有外部注入新资金才救得了。
+   */
+  injectCash(amount: number): Result<Account> {
+    if (amount <= 0) {
+      return Result.fail<Account>('注资金额必须大于 0');
+    }
+    if (this.closed) {
+      return Result.fail<Account>('本局已结束，不能再交易');
+    }
+    this.account.cash += amount;
+    this.injectedTotalValue += amount;
+    return Result.success(this.account);
+  }
+
+  /** 本局累计外部注资（收益率基数计算用） */
+  private injectedTotalValue: number = 0;
+
+  get injectedTotal(): number {
+    return this.injectedTotalValue;
   }
 
   /**
@@ -747,6 +777,7 @@ export class TradingService {
     this.maxDrawdownValue = 0;
     this.maxLeverageValue = 1;
     this.totalBorrowedValue = 0;
+    this.injectedTotalValue = 0;
     this.positions = null;
     this.singlePos = null;
     this.valuationPrices = new Map<string, number>();
@@ -764,7 +795,8 @@ export class TradingService {
       feeTotal: this.feeTotalValue,
       records: this.records,
       peak: this.peakNetValue,
-      maxDrawdown: this.maxDrawdownValue
+      maxDrawdown: this.maxDrawdownValue,
+      injected: this.injectedTotalValue
     };
     if (this.positions !== null) {
       const map: Record<string, Position> = {};
@@ -788,6 +820,9 @@ export class TradingService {
     this.records = s.records === undefined ? [] : s.records;
     this.peakNetValue = s.peak === undefined ? 0 : s.peak;
     this.maxDrawdownValue = s.maxDrawdown === undefined ? 0 : s.maxDrawdown;
+    // 注资总额必须跟着存档走：读档后 saveRecord 还要用它算收益率基数，
+    // 否则重开 App 继续玩会让「已追加的保证金」凭空消失、收益率被虚高。
+    this.injectedTotalValue = s.injected === undefined ? 0 : s.injected;
     if (s.positions !== undefined) {
       const ids: string[] = Object.keys(s.positions);
       this.positions = new Map<string, Position>();

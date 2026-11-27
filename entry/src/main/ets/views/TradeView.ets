@@ -17,6 +17,16 @@ import { DifficultyService } from '../services/DifficultyService';
 /** 杠杆刻度标签（必须在 1~MAX_LEVERAGE 之间，用于按真实比例排布） */
 const LEVERAGE_TICKS: number[] = [1, 10, 20, 30, 40, 50];
 
+/**
+ * 追缴保证金触发倍数：净资产跌到「强平线 × 1.15」就提醒。
+ * 1.1 太窄 —— 行情跳空时会直接越过触发点砸到强平线，
+ * 玩家连弹窗都看不到就被平了。1.15 留出约 15% 的缓冲。
+ */
+const MARGIN_CALL_RATIO: number = 1.15;
+
+/** 补仓目标同样的倍数：补到 1.15 倍线，避免刚补完下一 tick 又触发 */
+const MARGIN_CALL_TARGET: number = 1.15;
+
 /** 持仓总览行数据（随机盘多标的） */
 interface HoldingRow {
   id: string;
@@ -154,6 +164,38 @@ export struct TradeView {
   @State closeQty: number = 0;
   /** 是否为「平仓结果弹窗」引起的暂停（弹窗关掉后要自动继续） */
   @State pausedByResult: boolean = false;
+
+  // ===== 追缴保证金弹窗 =====
+  /** 是否展示追缴保证金提醒 */
+  @State showMarginCall: boolean = false;
+  /** 本次需要补足的金额（已按可用余额与差额算好） */
+  @State marginCallNeed: number = 0;
+  /** 当前净资产（弹窗展示用） */
+  @State marginCallNet: number = 0;
+  /** 当前强平线（弹窗展示用） */
+  @State marginCallLine: number = 0;
+  /** 可用余额不够时的提示（空串表示余额够） */
+  @State marginCallShortage: string = '';
+  /**
+   * 本局已追加的保证金总额。
+   *
+   * 只给界面展示用；计算收益率基数请取 TradingService.injectedTotal ——
+   * 那份数据会随存档一起持久化，重开 App 继续玩也不会丢。
+   */
+  @State injectedCash: number = 0;
+  /** 上次同步时的注入总额，避免 onTick 里每帧重赋值触发无谓刷新 */
+  private injectedSynced: number = -1;
+  /** 本次跌破触发线是否已提醒过（防止同一次触发反复弹窗） */
+  private marginCallShown: boolean = false;
+  /**
+   * 提醒开关：只在「弹窗正开着」时为 false，防止 onTick 重复打开同一个弹窗。
+   *
+   * 玩家点「放弃」后立刻重新打开 —— 规则是「每局只要到达这条线就提醒」，
+   * 不限次数。若放弃后就永久闭嘴，行情再往下砸两次玩家都没机会补，
+   * 直接被动强平，体验很差。同一段下跌不重复弹靠的是「重开行情后
+   * 至少要再走一根 K 线才可能再次触发」，不会出现连弹。
+   */
+  private marginCallArmed: boolean = true;
 
   private prices: number[] = [];
   private currentPrice: number = 0;
@@ -523,6 +565,13 @@ export struct TradeView {
     this.liquidated = false;
     this.roundCounted = false;
     this.showLoan = false;
+    // 追缴保证金：新一局重新上膛，已追加金额清零
+    this.marginCallShown = false;
+    this.marginCallArmed = true;
+    this.showMarginCall = false;
+    this.marginCallShortage = '';
+    this.injectedCash = 0;
+    this.injectedSynced = -1;
     const meta = market.meta;
     if (meta !== null) {
       this.scenarioName = meta.name;
@@ -645,6 +694,12 @@ export struct TradeView {
     // loadRandom 走 applyLoaded 已经复位过面板；历史剧本走这里，要自己复位
     this.orderExpanded = false;
     this.tradeTip = '';
+    this.marginCallShown = false;
+    this.marginCallArmed = true;
+    this.showMarginCall = false;
+    this.marginCallShortage = '';
+    this.injectedCash = 0;
+    this.injectedSynced = -1;
     if (this.mode === 'random' && this.stockTabs.length > 0) {
       this.activeStockId = this.stockTabs[0].id;
       AppContext.getMarket().selectStock(this.activeStockId);
@@ -680,8 +735,7 @@ export struct TradeView {
     this.syncAccount();
     this.chart?.redraw();
     const netNow: number = trading.netAsset(bar.price);
-    // 警戒线与强平线随难度变化（硬核档净资产跌到 40% 就会被强平）
-    const warnLine: number = trading.warnLine;
+    // 强平线随难度变化（困难档净资产跌到 40% 就会被强平）
     const liquidateLine: number = trading.liquidateLine;
     // 维护保证金强平：净资产跌破强平线 → 强制平掉全部持仓
     if (!this.liquidated && !this.bankrupt && netNow <= liquidateLine) {
@@ -722,12 +776,20 @@ export struct TradeView {
       this.showTip('净资产归零，已爆仓（负债已核销）');
       SaveService.clear();
     }
-    // 预警：净资产跌破预警线 → 自动暂停，等待用户减仓或补充资金
-    if (!this.warned && !this.bankrupt && trading.netAsset(bar.price) <= warnLine) {
-      this.warned = true;
-      this.paused = true;
-      this.progressText = '⚠ 接近爆仓';
-      this.showTip(`⚠ 净资产低于 ${Math.round(warnLine)}，已自动暂停，请减仓或补充资金`);
+    // 追缴保证金提醒：净资产跌破「强平线 × 1.15」就暂停并问要不要补。
+    // 用 <= 而不是区间判断 —— 一根 K 线可能直接从 1.2 倍砸到强平线以下，
+    // 区间判断会让玩家连提示都看不到就被强平。
+    const callLine: number = liquidateLine * MARGIN_CALL_RATIO;
+    if (!this.bankrupt && !this.marginCallShown && this.marginCallArmed && netNow <= callLine) {
+      this.marginCallShown = true;
+      this.marginCallArmed = false;
+      this.openMarginCall(netNow, liquidateLine);
+      return;
+    }
+    // 回升到安全区就复位：下一轮下跌重新具备提醒资格（每局不限次数）
+    if (this.marginCallShown && netNow > callLine) {
+      this.marginCallShown = false;
+      this.marginCallArmed = true;
     }
     if (market.finished) {
       this.finished = true;
@@ -828,7 +890,12 @@ export struct TradeView {
     const diff = this.diff;
     const initCash: number = trading.initCash;
     const base: number = initCash > 0 ? initCash : diff.initCash;
-    const rate: number = (ctx.netAsset - base) / base;
+    // 收益率基数 = 初始本金 + 本局追加的保证金。
+    // 玩家自掏腰包救急不该被扣收益率：不加上这笔钱，
+    // 补过仓的玩家分母偏小、收益率会被系统性压低，等于惩罚自救行为。
+    const injected: number = trading.injectedTotal;
+    const rateBase: number = base + injected;
+    const rate: number = rateBase > 0 ? (ctx.netAsset - rateBase) / rateBase : 0;
 
     // 同期标的涨跌：用整段行情首尾价算，「什么都不做」的参照线
     let bench: number = 0;
@@ -920,6 +987,11 @@ export struct TradeView {
     this.debtPrincipalText = this.formatMoney(t.debtPrincipal);
     this.debtInterestText = this.formatMoney(t.debtInterest);
     this.dailyInterestText = this.formatMoney(t.dailyInterest);
+    // 注入总额以服务端为准（会随存档恢复），仅在数值变化时赋值以免每帧刷新
+    if (this.injectedSynced !== t.injectedTotal) {
+      this.injectedSynced = t.injectedTotal;
+      this.injectedCash = t.injectedTotal;
+    }
     this.syncHoldings();
     this.updatePreview();
   }
@@ -1054,6 +1126,91 @@ export struct TradeView {
       }
     }
     return n;
+  }
+
+  // ===== 追缴保证金 =====
+
+  /**
+   * 打开追缴提醒：暂停行情并算好需要补多少。
+   *
+   * 补仓金额 = 「强平线 × 1.15」- 当前净资产。
+   * 先拿可用余额去补；余额不够就把差额写进 shortage，按钮改成置灰并提示，
+   * 但仍然让玩家看到「还差多少」—— 比直接不弹窗更透明。
+   */
+  openMarginCall(netNow: number, liquidateLine: number): void {
+    const t = AppContext.getTrading();
+    this.stopPlay();
+    this.paused = true;
+    this.progressText = '⚠ 保证金不足';
+    this.marginCallNet = netNow;
+    this.marginCallLine = liquidateLine;
+    const target: number = liquidateLine * MARGIN_CALL_TARGET;
+    const need: number = Math.max(0, Math.ceil(target - netNow));
+    this.marginCallNeed = need;
+    const cash: number = t.cash;
+    this.marginCallShortage = cash < need
+      ? `可用余额 ¥${this.formatMoney(cash)}，还差 ¥${this.formatMoney(need - cash)}`
+      : '';
+    this.showMarginCall = true;
+  }
+
+  /** 确认追加保证金：从可用余额划拨，净资产随之上升 */
+  confirmMarginCall(): void {
+    const t = AppContext.getTrading();
+    const need: number = this.marginCallNeed;
+    if (need <= 0) {
+      this.dismissMarginCall(true);
+      return;
+    }
+    if (t.cash < need) {
+      this.marginCallShortage = `可用余额不足，还差 ¥${this.formatMoney(need - t.cash)}`;
+      return;
+    }
+    const r: Result<Account> = t.injectCash(need);
+    if (!r.ok) {
+      this.marginCallShortage = r.message;
+      return;
+    }
+    this.injectedCash += need;
+    this.injectedSynced = t.injectedTotal;
+    this.showMarginCall = false;
+    this.marginCallShortage = '';
+    // 补齐后净资产已回到触发线之上，重新具备提醒资格。
+    // 但这里**不**复位 marginCallShown —— 否则行情若继续下跌、
+    // 下一根 K 线又跌破触发线，会立刻再弹一次，玩家来不及反应。
+    // 让 onTick 里的「回升复位」判断去处理就行。
+    this.syncAccount();
+    this.saveSnapshot();
+    this.showTip(`已追加保证金 ¥${this.formatMoney(need)}，本局继续`);
+    if (!this.finished && !this.bankrupt && !this.isTradingClosed()) {
+      this.startPlay();
+      this.progressText = `第 ${AppContext.getMarket().dayIndex + 1} 个交易日`;
+    }
+  }
+
+  /**
+   * 关闭追缴弹窗并继续行情。
+   *
+   * - resumed=true：已经处理完了（金额为 0 之类），维持现状
+   * - resumed=false：玩家选择「放弃」，继续跑行情，真跌到强平线就强平
+   *
+   * 关键：放弃**不会**关掉提醒。规则是「每局只要到达这条线就提醒」，
+   * 若放弃后永久闭嘴，玩家在强平前就再没有任何补仓机会了。
+   * 这里把 armed / shown 一起放开，行情继续后就能再次提醒 ——
+   * 因为 startPlay 后要等下一根 K 线才可能再次触发，不会连弹。
+   */
+  dismissMarginCall(resumed: boolean = false): void {
+    this.showMarginCall = false;
+    this.marginCallShortage = '';
+    if (!resumed) {
+      // 允许行情继续走后再次提醒（每局不限次数）
+      this.marginCallShown = false;
+      this.marginCallArmed = true;
+    }
+    if (!this.finished && !this.bankrupt && !this.isTradingClosed()) {
+      this.startPlay();
+      this.progressText = `第 ${AppContext.getMarket().dayIndex + 1} 个交易日`;
+    }
   }
 
   /** 统一 Toast，内部捕获异常，使用组件上下文推荐写法 */
@@ -2776,6 +2933,149 @@ export struct TradeView {
         .onClick(() => {
           this.dismissCloseResult();
         })
+      }
+
+      // ===== 追缴保证金弹窗 =====
+      // 净资产逼近强平线时自动暂停并询问。补的钱从可用余额划走，
+      // 现金和债务同时减少…… 不行，那样净资产不变。
+      // 所以这里是「外部注资」：直接加现金、不记负债，净资产真的会上升。
+      if (this.showMarginCall) {
+        Column() {
+          Column() {
+            Text('!')
+              .fontSize(32)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppConfig.WARN)
+              .width(64)
+              .height(64)
+              .textAlign(TextAlign.Center)
+              .borderRadius(32)
+              .backgroundColor(AppConfig.FILL_SELECTED)
+
+            Text('保证金不足')
+              .fontSize(AppConfig.FS_TITLE + 4)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppConfig.COLOR_TEXT)
+              .margin({ top: 14 })
+
+            Text('净资产已接近强制平仓线，行情已暂停。')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_SECONDARY)
+              .textAlign(TextAlign.Center)
+              .margin({ top: 6 })
+              .padding({ left: 4, right: 4 })
+
+            // 三条关键数字
+            Column() {
+              Row() {
+                Text('当前净资产')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                Blank()
+                Text(`¥${this.formatMoney(this.marginCallNet)}`)
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(AppConfig.COLOR_TEXT)
+              }
+              .width('100%')
+
+              Row() {
+                Text('强制平仓线')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                Blank()
+                Text(`¥${this.formatMoney(this.marginCallLine)}`)
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(AppConfig.COLOR_UP)
+              }
+              .width('100%')
+              .margin({ top: 8 })
+
+              Divider()
+                .color(AppConfig.LIGHT_LINE)
+                .margin({ top: 10, bottom: 10 })
+
+              Row() {
+                Text('需补足')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                Blank()
+                Text(`¥${this.formatMoney(this.marginCallNeed)}`)
+                  .fontSize(AppConfig.FS_NUM)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(AppConfig.WARN)
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(14)
+            .margin({ top: 16 })
+            .backgroundColor(AppConfig.FILL_SOFT)
+            .borderRadius(AppConfig.RADIUS_MD)
+            .alignItems(HorizontalAlign.Start)
+
+            if (this.marginCallShortage !== '') {
+              Row() {
+                Text('!')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#FFFFFF')
+                  .width(16)
+                  .height(16)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(8)
+                  .backgroundColor(AppConfig.COLOR_UP)
+                Text(this.marginCallShortage)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.COLOR_UP)
+                  .margin({ left: 6 })
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+              .margin({ top: 10 })
+              .borderRadius(AppConfig.RADIUS_SM)
+              .backgroundColor('#FDF0F0')
+              .alignItems(VerticalAlign.Center)
+            }
+
+            Button(this.marginCallShortage === ''
+              ? `追加 ¥${this.formatMoney(this.marginCallNeed)}`
+              : '余额不足，无法补仓')
+              .width('100%')
+              .height(46)
+              .fontSize(AppConfig.FS_TITLE)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor(this.marginCallShortage === '' ? AppConfig.COLOR_ACCENT : AppConfig.FILL)
+              .fontColor(this.marginCallShortage === '' ? AppConfig.COLOR_TEXT : AppConfig.GRAY_TERTIARY)
+              .borderRadius(AppConfig.RADIUS_MD)
+              .margin({ top: 18 })
+              .enabled(this.marginCallShortage === '')
+              .onClick(() => {
+                this.confirmMarginCall();
+              })
+
+            Button('放弃，继续交易')
+              .width('100%')
+              .height(42)
+              .fontSize(AppConfig.FS_BODY)
+              .backgroundColor(Color.Transparent)
+              .fontColor(AppConfig.GRAY_SECONDARY)
+              .margin({ top: 6 })
+              .onClick(() => {
+                this.dismissMarginCall(false);
+              })
+          }
+          .width(320)
+          .padding(22)
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .alignItems(HorizontalAlign.Center)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('rgba(20,24,30,0.42)')
       }
     }
     .width('100%')
