@@ -81,7 +81,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
   },
   {
     id: 'hard',
-    name: '硬核',
+    name: '困难',
     tagline: '来不及算，只能凭盘感',
     // 0.49 秒一天：一根 K 线在眼前一闪而过，靠预判而不是计算
     tickMs: 490,
