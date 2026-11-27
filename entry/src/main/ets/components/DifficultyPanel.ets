@@ -2,63 +2,72 @@ import { AppConfig } from '../config/AppConfig';
 import { DIFFICULTIES, DifficultyConfig } from '../models/Difficulty';
 
 /**
- * 难度选择面板（可内嵌、可浮层）。
- *
- * 两种用法：
- * 1. **主页内嵌**：`Embedded=false`（默认），只渲染三档胶囊 + 参数明细 + 说明，
- *    外面自己套卡片。主页用它做「全局难度设置」。
- * 2. **浮层**：`Embedded=true`，额外画半透明遮罩、底部圆角、取消/确认按钮。
- *    历史剧本单独开局时可用（目前主页统一设置，暂未启用）。
+ * 难度选择面板（主页内嵌）。
  *
  * 核心交互：点胶囊立即回调 onPick，不确认就直接生效 ——
  * 难度是「全局偏好」，改完马上能在下方参数明细里看到结果，比多一步确认更直接。
+ *
+ * ===== ArkTS 状态刷新规则（这里踩过坑，必须记住）=====
+ * `@Builder` 方法收到的是**值拷贝**，不是响应式绑定。父组件的 @State 变了，
+ * builder 里那几行**不会**跟着重绘。
+ * 症状：三档胶囊高亮、底部说明句都正确切换了，唯独中间那张参数表纹丝不动，
+ *       看起来像「三档参数写得一模一样」。
+ *
+ * 结论：任何需要随状态更新的数值文案，都不能通过 @Builder 的参数传入，
+ *       必须在 build() 里**内联成表达式**（`this.pct(this.cur())` 这类直接写在属性里），
+ *       让它落在真正的属性赋值位置，才会被纳入依赖收集。
+ *       真要复用结构，就传**已经格式化好的字符串**也救不回来 —— 值拷贝那一步就已经定格了。
  */
 @Component
 export struct DifficultyPanel {
   /** 当前选中档位（由父组件传入并持有，便于双向同步） */
   @Prop selected: number = 1;
-  /** 是否作为浮层显示（带遮罩与底部圆角） */
-  @Prop embedded: boolean = false;
   /** 选择回调：参数为档位序号 */
   onPick: (index: number) => void = () => {};
 
+  /**
+   * 面板内部独立维护一份选中值。
+   * 只依赖 @Prop selected 时，父组件若没把新值回传（或回传时机晚一拍），
+   * 面板会停在旧档位。内部先自更新，再通知父组件，两头都不会滞后。
+   */
+  @State local: number = 1;
+
+  aboutToAppear(): void {
+    this.local = this.selected;
+  }
+
+  /** @Prop 从外部被改动时的同步入口（App 恢复存档等场景） */
+  onDidBuild(): void {
+    if (this.local !== this.selected) {
+      this.local = this.selected;
+    }
+  }
+
   /** 百分比展示：0.25 → 25% */
-  private pct(v: number): string {
+  pct(v: number): string {
     return `${Math.round(v * 100)}%`;
   }
 
   /** 金额按万展示：1000000 → 100 万、500000 → 50 万 */
-  private wan(v: number): string {
+  wan(v: number): string {
     const w: number = v / 10000;
     return w % 1 === 0 ? `${w} 万` : `${w.toFixed(1)} 万`;
   }
 
   /** 节奏用人话描述：每秒走几天 */
-  private speedText(ms: number): string {
+  speedText(ms: number): string {
     const days: number = 1000 / ms;
     return days >= 1 ? `每秒 ${days.toFixed(1)} 天` : `每 ${(ms / 1000).toFixed(1)} 秒一天`;
   }
 
-  /** 当前档位配置 */
-  private cur(): DifficultyConfig {
-    return DIFFICULTIES[this.selected];
+  /** 当前档位配置（读 local，不读 @Prop，保证和胶囊高亮永远一致） */
+  cur(): DifficultyConfig {
+    return DIFFICULTIES[this.local];
   }
 
-  /** 参数行：左标签右数值 */
-  @Builder
-  ParamRow(label: string, value: string, tone: string) {
-    Row() {
-      Text(label)
-        .fontSize(AppConfig.FS_CAPTION)
-        .fontColor(AppConfig.LIGHT_SUB)
-      Blank()
-      Text(value)
-        .fontSize(AppConfig.FS_CAPTION)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(tone)
-    }
-    .width('100%')
-    .padding({ top: 6, bottom: 6 })
+  pick(index: number): void {
+    this.local = index;
+    this.onPick(index);
   }
 
   build() {
@@ -70,41 +79,84 @@ export struct DifficultyPanel {
             Text(d.name)
               .fontSize(AppConfig.FS_BODY)
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.selected === i ? '#FFFFFF' : AppConfig.LIGHT_TEXT)
+              .fontColor(this.local === i ? '#FFFFFF' : AppConfig.LIGHT_TEXT)
             Text(d.tagline)
-              .fontSize(10)
-              .fontColor(this.selected === i ? 'rgba(255,255,255,0.85)' : AppConfig.GRAY_TERTIARY)
-              .margin({ top: 2 })
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(this.local === i ? '#FFFFFF' : AppConfig.GRAY_TERTIARY)
+              .margin({ top: 3 })
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .layoutWeight(1)
-          .height(52)
+          .height(56)
           .justifyContent(FlexAlign.Center)
           .borderRadius(AppConfig.RADIUS_MD)
           .border({
-            width: 1,
-            color: this.selected === i ? AppConfig.COLOR_ACCENT : AppConfig.LIGHT_LINE
+            width: this.local === i ? 0 : 1,
+            color: AppConfig.LIGHT_LINE
           })
-          .backgroundColor(this.selected === i ? AppConfig.COLOR_ACCENT : AppConfig.LIGHT_CARD)
+          .backgroundColor(this.local === i ? AppConfig.COLOR_ACCENT : AppConfig.LIGHT_CARD)
           .onClick(() => {
-            this.onPick(i);
+            this.pick(i);
           })
         }, (d: DifficultyConfig) => d.id)
       }
       .width('100%')
 
-      // 参数明细：跟着选中档位实时换
+      // 参数明细：五行全部内联取值，不走 @Builder
       Column() {
-        this.ParamRow('行情节奏', this.speedText(this.cur().tickMs), AppConfig.LIGHT_TEXT)
+        Row() {
+          Text('行情节奏').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
+          Blank()
+          Text(this.speedText(this.cur().tickMs))
+            .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
+            .fontColor(AppConfig.LIGHT_TEXT)
+        }
+        .width('100%').height(30)
+
         Divider().color(AppConfig.LIGHT_LINE)
-        this.ParamRow('初始本金', this.wan(this.cur().initCash), AppConfig.LIGHT_TEXT)
+
+        Row() {
+          Text('初始本金').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
+          Blank()
+          Text(this.wan(this.cur().initCash))
+            .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
+            .fontColor(AppConfig.LIGHT_TEXT)
+        }
+        .width('100%').height(30)
+
         Divider().color(AppConfig.LIGHT_LINE)
-        this.ParamRow('杠杆上限', `${this.cur().maxLeverage}×`, AppConfig.LIGHT_ACCENT)
+
+        Row() {
+          Text('杠杆上限').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
+          Blank()
+          Text(`${this.cur().maxLeverage}×`)
+            .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
+            .fontColor(AppConfig.LIGHT_ACCENT)
+        }
+        .width('100%').height(30)
+
         Divider().color(AppConfig.LIGHT_LINE)
-        this.ParamRow('强平线', `净资产跌破 ${this.pct(this.cur().liquidateRatio)}`, AppConfig.COLOR_UP)
+
+        Row() {
+          Text('强平线').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
+          Blank()
+          Text(`净资产跌破 ${this.pct(this.cur().liquidateRatio)}`)
+            .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
+            .fontColor(AppConfig.COLOR_UP)
+        }
+        .width('100%').height(30)
+
         Divider().color(AppConfig.LIGHT_LINE)
-        this.ParamRow('融资年化', this.pct(this.cur().annualRate), AppConfig.DEBT)
+
+        Row() {
+          Text('融资年化').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
+          Blank()
+          Text(this.pct(this.cur().annualRate))
+            .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
+            .fontColor(AppConfig.DEBT)
+        }
+        .width('100%').height(30)
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 2, bottom: 2 })
@@ -113,9 +165,9 @@ export struct DifficultyPanel {
       .borderRadius(AppConfig.RADIUS_MD)
 
       // 一句说明：讲清这一档到底难在哪
-      Text(this.selected === 0
+      Text(this.local === 0
         ? '行情一秒走不到一天，够你看清 K 线再决定；强平线低，亏得慢。'
-        : (this.selected === 1
+        : (this.local === 1
           ? '一秒一个多交易日，本金减半，容错空间被压缩。'
           : '一秒走两天，来不及算仓位；强平线 40%，反向 1% 就可能被扫出场。'))
         .fontSize(AppConfig.FS_CAPTION)

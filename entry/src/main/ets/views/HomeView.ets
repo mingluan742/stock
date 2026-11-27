@@ -203,6 +203,8 @@ export struct HomeView {
             }
           })
             .margin({ top: 12 })
+            // 面板内部有 @State，档位一变就必须重建，否则会沿用上一次的渲染结果
+            .id(`diff-panel-${this.difficultyIndex}`)
         } else {
           Text(this.sharedHint())
             .fontSize(AppConfig.FS_CAPTION)
