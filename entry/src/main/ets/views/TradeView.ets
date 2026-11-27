@@ -49,9 +49,10 @@ export struct TradeView {
   /** 是否从存档继续 */
   @Prop resume: boolean = false;
   /**
-   * 本局难度序号（0 休闲 / 1 标准 / 2 硬核）。
-   * 只作为**入参**使用：在载入剧本前同步给 DifficultyService，
-   * 之后账户、利息、强平线统一从 TradingService 读，不在这里重复计算。
+   * 本局难度（0 休闲 / 1 标准 / 2 困难）。
+   * 只用来知道「上级希望我是哪一档」，真正落地以 DifficultyService 为准：
+   * 除了「继续存档」要按存档还原，其余入口一律用全局难度，
+   * 避免 @Prop 迟一拍把玩家刚在主页改的档位顶回去。
    */
   @Prop difficulty: number = DIFF_NORMAL;
   /** 返回上一级（由 App 页注入） */
@@ -143,16 +144,23 @@ export struct TradeView {
     if (host !== undefined) {
       AppContext.init(host.resourceManager);
     }
-    // 难度必须在 load 之前落地：剧本载入后立刻会 reset 账户并读取本金
-    this.applyDifficulty();
+    /*
+     * 难度的唯一真源是 DifficultyService（主页写入、EntryAbility 恢复）。
+     *
+     * 为什么**不能**直接信 this.difficulty（@Prop 入参）：
+     * 组件复用时 aboutToAppear 不会重跑，而这个 @Prop 在部分场景下会滞后——
+     * 家里从主页改了难度再进局，TradeView 可能还揣着上一次实例的旧档位，
+     * setDifficulty(旧值) 会顺手把全局难度一起改回去。
+     *
+     * 只有「继续存档」例外：那一局的钱是自己打出来的，必须按存档里记的档位还原，
+     * 不能被主页后来改的档位覆盖。
+     */
+    const snap: SaveSnapshot | null = this.resume ? SaveService.load() : null;
+    const resumeDiff: number = (snap !== null && snap.difficulty !== undefined)
+      ? DifficultyService.indexOfId(snap.difficulty)
+      : this.difficulty;
+    this.applyDifficulty(this.resume ? resumeDiff : DifficultyService.getIndex());
     if (this.resume) {
-      const snap: SaveSnapshot | null = SaveService.load();
-      // 存档里的难度优先于入口传入值（用户是从首页「继续」进来的，
-      // 此时 App 页并不知道上一局选的是哪一档）
-      if (snap !== null && snap.difficulty !== undefined) {
-        AppContext.getTrading().setDifficulty(DifficultyService.indexOfId(snap.difficulty));
-        this.diff = DifficultyService.get();
-      }
       if (snap !== null && snap.mode === 'random' && snap.live !== undefined) {
         this.loadRandomResume(snap);
       } else {
@@ -165,9 +173,13 @@ export struct TradeView {
     }
   }
 
-  /** 把入口传入的难度同步到交易服务，并刷新本地副本 */
-  private applyDifficulty(): void {
-    AppContext.getTrading().setDifficulty(this.difficulty);
+  /**
+   * 落地本局难度：写入 DifficultyService + TradingService，并刷新本地副本。
+   * 所有「进新一局」的入口都必须走这里，否则会出现
+   * 「主页显示困难、局内仍是标准」这种错位。
+   */
+  private applyDifficulty(index: number): void {
+    AppContext.getTrading().setDifficulty(index);
     this.diff = DifficultyService.get();
     // 杠杆默认 1 倍；但若上次选中值超过本档上限，收回到上限
     if (this.leverage > this.diff.maxLeverage) {
@@ -476,6 +488,9 @@ export struct TradeView {
 
   /** 重播：历史剧本从头再来，随机模式重新生成一局 */
   replay(): void {
+    // 重播走不到 aboutToAppear（组件被复用），必须自己重新对齐一次难度：
+    // 玩家可能刚回主页把难度从标准改成困难，这一局重开就该按困难算
+    this.applyDifficulty(DifficultyService.getIndex());
     if (this.mode === 'random') {
       this.loadRandom();
       return;
