@@ -7,6 +7,11 @@ import { DIFFICULTIES, DifficultyConfig } from '../models/Difficulty';
  * 核心交互：点胶囊立即回调 onPick，不确认就直接生效 ——
  * 难度是「全局偏好」，改完马上能在下方参数明细里看到结果，比多一步确认更直接。
  *
+ * 胶囊上**只放档位名**（休闲 / 标准 / 硬核）。原先下面那行 tagline
+ * （「慢慢看，慢慢想」「来不及算，只能凭盘感」）在三分之一屏宽里必然被省略号截断，
+ * 而且参数表已经把这一档的实际差异全列出来了，重复且占地方，故移除。
+ * tagline 字段仍保留在 DIFFICULTIES 表里，供别处（如结算页）使用。
+ *
  * ===== ArkTS 状态刷新规则（这里踩过坑，必须记住）=====
  * `@Builder` 方法收到的是**值拷贝**，不是响应式绑定。父组件的 @State 变了，
  * builder 里那几行**不会**跟着重绘。
@@ -80,15 +85,9 @@ export struct DifficultyPanel {
               .fontSize(AppConfig.FS_BODY)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.local === i ? '#FFFFFF' : AppConfig.LIGHT_TEXT)
-            Text(d.tagline)
-              .fontSize(AppConfig.FS_CAPTION)
-              .fontColor(this.local === i ? '#FFFFFF' : AppConfig.GRAY_TERTIARY)
-              .margin({ top: 3 })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .layoutWeight(1)
-          .height(56)
+          .height(44)
           .justifyContent(FlexAlign.Center)
           .borderRadius(AppConfig.RADIUS_MD)
           .border({
@@ -163,18 +162,6 @@ export struct DifficultyPanel {
       .margin({ top: 12 })
       .backgroundColor(AppConfig.FILL)
       .borderRadius(AppConfig.RADIUS_MD)
-
-      // 一句说明：讲清这一档到底难在哪
-      Text(this.local === 0
-        ? '行情一秒走不到一天，够你看清 K 线再决定；强平线低，亏得慢。'
-        : (this.local === 1
-          ? '一秒一个多交易日，本金减半，容错空间被压缩。'
-          : '一秒走两天，来不及算仓位；强平线 40%，反向 1% 就可能被扫出场。'))
-        .fontSize(AppConfig.FS_CAPTION)
-        .fontColor(AppConfig.LIGHT_SUB)
-        .lineHeight(17)
-        .width('100%')
-        .margin({ top: 10 })
     }
     .width('100%')
   }
