@@ -2,6 +2,7 @@ import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.Ab
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../core/AppContext';
+import { DifficultyService } from '../services/DifficultyService';
 
 const DOMAIN = 0x0000;
 
@@ -19,6 +20,8 @@ export default class EntryAbility extends UIAbility {
       PersistentStorage.persistProp('stock_snapshot', '');
       PersistentStorage.persistProp('stock_achievements', '');
       PersistentStorage.persistProp('stock_tutorial', '');
+      // 主页选择的难度档位（0 休闲 / 1 标准 / 2 硬核），三个模拟共用
+      PersistentStorage.persistProp(DifficultyService.STORAGE_KEY, 1);
       // 大模型配置（仅存本机）
       PersistentStorage.persistProp('ai_base_url', '');
       PersistentStorage.persistProp('ai_model', '');
@@ -26,6 +29,8 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to persist prop. Cause: %{public}s', JSON.stringify(err));
     }
+    // 持久化绑定完成后立刻恢复难度，保证任何页面第一次读到的都不是默认值
+    DifficultyService.load();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
   }
 

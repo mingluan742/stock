@@ -19,16 +19,38 @@ import { DIFF_NORMAL, DIFFICULTIES, DifficultyConfig, difficultyAt } from '../mo
  *    → 展示名改用 `displayName`
  */
 export class DifficultyService {
+  /** 持久化键名（EntryAbility.onCreate 里已 persistProp） */
+  static readonly STORAGE_KEY: string = 'difficulty_index';
+
   /** 当前生效的档位，默认标准档（老存档、首次启动都落在这里） */
   private static current: number = DIFF_NORMAL;
+  /** 是否已经从持久化里读过一次，避免每次 get 都读一遍 */
+  private static loaded: boolean = false;
 
-  /** 切换档位；越界自动回落到标准档 */
-  static setIndex(index: number): void {
-    if (index < 0 || index >= DIFFICULTIES.length) {
-      DifficultyService.current = DIFF_NORMAL;
+  /**
+   * 从持久化恢复主页选择的难度。
+   * EntryAbility 里 persistProp 之后调用一次；重复调用无副作用。
+   */
+  static load(): void {
+    if (DifficultyService.loaded) {
       return;
     }
-    DifficultyService.current = index;
+    DifficultyService.loaded = true;
+    const raw: number | undefined = AppStorage.get<number>(DifficultyService.STORAGE_KEY);
+    if (raw !== undefined) {
+      DifficultyService.setIndex(raw);
+    }
+  }
+
+  /**
+   * 切换档位并写入持久化；越界自动回落到标准档。
+   * 主页改难度、进入新一局前都用它，保证「改了就记住」。
+   */
+  static setIndex(index: number): void {
+    const v: number = (index < 0 || index >= DIFFICULTIES.length) ? DIFF_NORMAL : index;
+    DifficultyService.current = v;
+    DifficultyService.loaded = true;
+    AppStorage.setOrCreate<number>(DifficultyService.STORAGE_KEY, v);
   }
 
   /** 当前档位序号（0 休闲 / 1 标准 / 2 硬核） */
@@ -57,5 +79,13 @@ export class DifficultyService {
       }
     }
     return DIFF_NORMAL;
+  }
+
+  /**
+   * 按 id 切换档位（从存档恢复时用）。
+   * 找不到该 id 时回落标准档，不会把 current 置成 -1 之类的非法值。
+   */
+  static setId(id: string): void {
+    DifficultyService.setIndex(DifficultyService.indexOfId(id));
   }
 }

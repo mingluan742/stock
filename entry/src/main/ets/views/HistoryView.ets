@@ -1,7 +1,8 @@
 import { AppConfig } from '../config/AppConfig';
 import { AppContext } from '../core/AppContext';
-import { DifficultySheet } from '../components/DifficultySheet';
 import { MarketRuleConfig, ScenarioMeta } from '../models/Scenario';
+import { DIFFICULTIES } from '../models/Difficulty';
+import { DifficultyService } from '../services/DifficultyService';
 
 /** 剧本列表条目 */
 interface ScenarioItem {
@@ -15,25 +16,29 @@ interface ScenarioItem {
 
 /**
  * 历史剧本列表页（明亮主题）：
- * 列出内置的历史市场，点击进入实时盯盘
+ * 列出内置的历史市场，点击直接进入实时盯盘。
+ *
+ * 难度**不在这里选** —— 统一在主页设置，三个模拟共用同一档。
+ * 这样玩家只需要在首页配置一次，切剧本时不会被反复打断。
  */
 @Component
 export struct HistoryView {
   /** 返回主界面 */
   onBack: () => void = () => {};
-  /** 选中剧本（参数为剧本 id，第二个参数为本局难度序号） */
-  onSelect: (id: string, difficulty: number) => void = () => {};
+  /** 选中剧本（参数为剧本 id；难度取主页设置） */
+  onSelect: (id: string) => void = () => {};
   @State items: ScenarioItem[] = [];
   @State loading: boolean = true;
-  /** 难度弹层：非空表示正在给这个剧本选难度 */
-  @State pendingId: string = '';
-  @State pendingName: string = '';
+  /** 主页设置的难度序号，只用于顶部提示，不在这里改 */
+  @State diffName: string = '';
 
   aboutToAppear(): void {
     const host = this.getUIContext().getHostContext();
     if (host !== undefined) {
       AppContext.init(host.resourceManager);
     }
+    DifficultyService.load();
+    this.diffName = DIFFICULTIES[DifficultyService.getIndex()].name;
     this.loadList();
   }
 
@@ -73,40 +78,30 @@ export struct HistoryView {
     return parts.join(' · ');
   }
 
-  /**
-   * 点条目：先弹难度选择，确认后才真正进入。
-   * 不在这里直接 onSelect —— 难度是本局的核心参数（本金、节奏、强平线都依赖它），
-   * 让玩家「无感知地」落进标准档会让另外两档形同虚设。
-   */
-  enter(item: ScenarioItem): void {
-    this.pendingId = item.id;
-    this.pendingName = item.name;
+  enter(id: string): void {
+    this.onSelect(id);
   }
 
   build() {
-    // 单一根节点：列表铺底、难度弹层浮在上面。
-    // build() 只能有一个根组件，弹层必须嵌在这个 Stack 里，
-    // 不能和列表 Column 平级并列，否则编译报 10905210。
-    Stack({ alignContent: Alignment.TopStart }) {
-      Column() {
-        // 顶栏：返回 + 标题
-        Row() {
-          Text('‹')
-            .fontSize(AppConfig.FS_DISPLAY)
-            .fontColor(AppConfig.GRAY_SECONDARY)
-            .width(26)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.onBack();
-            })
-          Text('历史剧本')
-            .fontSize(AppConfig.FS_NUM)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppConfig.LIGHT_TEXT)
-            .margin({ left: 4 })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16 })
+    Column() {
+      // 顶栏：返回 + 标题
+      Row() {
+        Text('‹')
+          .fontSize(AppConfig.FS_DISPLAY)
+          .fontColor(AppConfig.GRAY_SECONDARY)
+          .width(26)
+          .textAlign(TextAlign.Center)
+          .onClick(() => {
+            this.onBack();
+          })
+        Text('历史剧本')
+          .fontSize(AppConfig.FS_NUM)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppConfig.LIGHT_TEXT)
+          .margin({ left: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16 })
 
         Text('真实发生过的市场，重来一遍，看看当年的人经历了什么')
           .fontSize(AppConfig.FS_CAPTION)
@@ -114,80 +109,73 @@ export struct HistoryView {
           .width('100%')
           .padding({ left: 20, right: 20, top: 8 })
 
-        if (this.loading) {
-          Text('剧本加载中…')
-            .fontSize(AppConfig.FS_BODY)
-            .fontColor(AppConfig.LIGHT_SUB)
-            .margin({ top: 24, left: 20 })
-            .width('100%')
-        }
-
-        List() {
-          ForEach(this.items, (item: ScenarioItem) => {
-            ListItem() {
-              Column() {
-                Row() {
-                  Text(item.name)
-                    .fontSize(AppConfig.FS_TITLE)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(AppConfig.LIGHT_TEXT)
-                  Blank()
-                  Text(`${item.eventCount} 个历史事件`)
-                    .fontSize(AppConfig.FS_CAPTION)
-                    .fontColor(AppConfig.LIGHT_ACCENT)
-                }
-                .width('100%')
-
-                Text(`${item.era} · ${item.benchmark}`)
-                  .fontSize(AppConfig.FS_CAPTION)
-                  .fontColor(AppConfig.LIGHT_SUB)
-                  .margin({ top: 6 })
-
-                Text(item.ruleText)
-                  .fontSize(AppConfig.FS_CAPTION)
-                  .fontColor(AppConfig.GRAY_TERTIARY)
-                  .margin({ top: 4 })
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Start)
-              .padding(16)
-              .backgroundColor(AppConfig.LIGHT_CARD)
-              .borderRadius(AppConfig.RADIUS_MD)
-              .shadow({ radius: 12, color: 'rgba(16,24,40,0.05)', offsetX: 0, offsetY: 3 })
-              .onClick(() => {
-                this.enter(item);
-              })
-            }
-            .margin({ bottom: 12 })
-          }, (item: ScenarioItem) => item.id)
+        // 难度提示：不在这里改，只告诉玩家现在按哪一档开
+        Row() {
+          Text(`当前难度 · ${this.diffName}`)
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(AppConfig.LIGHT_ACCENT)
+          Blank()
+          Text('回主页可调整')
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(AppConfig.GRAY_TERTIARY)
         }
         .width('100%')
-        .layoutWeight(1)
-        .padding({ left: 20, right: 20, top: 16 })
-        .scrollBar(BarState.Off)
+        .padding({ left: 20, right: 20, top: 10 })
+
+      if (this.loading) {
+        Text('剧本加载中…')
+          .fontSize(AppConfig.FS_BODY)
+          .fontColor(AppConfig.LIGHT_SUB)
+          .margin({ top: 24, left: 20 })
+          .width('100%')
+      }
+
+      List() {
+        ForEach(this.items, (item: ScenarioItem) => {
+          ListItem() {
+            Column() {
+              Row() {
+                Text(item.name)
+                  .fontSize(AppConfig.FS_TITLE)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(AppConfig.LIGHT_TEXT)
+                Blank()
+                Text(`${item.eventCount} 个历史事件`)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.LIGHT_ACCENT)
+              }
+              .width('100%')
+
+              Text(`${item.era} · ${item.benchmark}`)
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.LIGHT_SUB)
+                .margin({ top: 6 })
+
+              Text(item.ruleText)
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
+                .margin({ top: 4 })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(16)
+            .backgroundColor(AppConfig.LIGHT_CARD)
+            .borderRadius(AppConfig.RADIUS_MD)
+            .shadow({ radius: 12, color: 'rgba(16,24,40,0.05)', offsetX: 0, offsetY: 3 })
+            .onClick(() => {
+              this.enter(item.id);
+            })
+          }
+          .margin({ bottom: 12 })
+        }, (item: ScenarioItem) => item.id)
       }
       .width('100%')
-      .height('100%')
-      .backgroundColor(AppConfig.LIGHT_BG)
-
-      // 难度弹层：铺满整页盖在列表上
-      if (this.pendingId !== '') {
-        DifficultySheet({
-          scenarioName: this.pendingName,
-          onCancel: () => {
-            this.pendingId = '';
-            this.pendingName = '';
-          },
-          onConfirm: (index: number) => {
-            const id: string = this.pendingId;
-            this.pendingId = '';
-            this.pendingName = '';
-            this.onSelect(id, index);
-          }
-        })
-      }
+      .layoutWeight(1)
+      .padding({ left: 20, right: 20, top: 16 })
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(AppConfig.LIGHT_BG)
   }
 }

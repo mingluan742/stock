@@ -110,11 +110,12 @@ struct App {
           onBack: () => {
             this.view = 'home';
           },
-          onSelect: (id: string, difficulty: number) => {
+          onSelect: (id: string) => {
             this.resume = false;
             this.tradeMode = 'history';
             this.tradeId = id;
-            this.difficulty = difficulty;
+            // 难度统一取主页设置（三个模拟共用同一档）
+            this.difficulty = DifficultyService.getIndex();
             this.view = 'trade';
           }
         })

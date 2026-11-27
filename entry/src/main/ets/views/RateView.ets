@@ -1,5 +1,6 @@
 import { AppConfig } from '../config/AppConfig';
 import { RatePoint, RateSeries, RateService } from '../services/RateService';
+import { DifficultyService } from '../services/DifficultyService';
 
 /** 快捷区间 */
 interface QuickRange {
@@ -44,8 +45,8 @@ export struct RateView {
   @State countText: string = '';
 
   // ===== 模拟交易 =====
-  /** 虚拟现金（元） */
-  @State tradeCash: number = 1000000;
+  /** 虚拟现金（元）：进页面时按主页难度档位的本金初始化，见 aboutToAppear */
+  @State tradeCash: number = AppConfig.INIT_CASH;
   /** 持仓份额（外币，正=多头 负=空头） */
   @State tradeShares: number = 0;
   /** 开仓均价 */
@@ -68,6 +69,12 @@ export struct RateView {
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
 
   aboutToAppear(): void {
+    // 本金跟着主页的难度走：三个模拟（历史 / 随机 / 汇率）共用同一档
+    DifficultyService.load();
+    const cash: number = DifficultyService.get().initCash;
+    this.tradeCash = cash;
+    // 默认投入额取本金的 20%，按档位不同自动缩放（20 万 → 4 万，100 万 → 20 万）
+    this.amountText = `${Math.round(cash * 0.2)}`;
     this.setRange(90);
   }
 
