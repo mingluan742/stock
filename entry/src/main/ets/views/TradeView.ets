@@ -570,7 +570,16 @@ export struct TradeView {
       }
       return;
     }
-    this.paused = !this.paused;
+    if (this.paused) {
+      // 继续：光把 paused 翻成 false 不够 —— 暂停时 stopPlay() 已经把
+      // setInterval 清掉了，没有定时器就不会再触发 onTick，行情会彻底停住。
+      // 必须重新起一个定时器才真的动起来。
+      this.pausedByBackground = false;
+      this.startPlay();
+    } else {
+      this.stopPlay();
+      this.paused = true;
+    }
   }
 
   /** 把事件加入列表：历史剧本累积保留；随机盘改为右上角弹窗，5 秒后自动消失 */
