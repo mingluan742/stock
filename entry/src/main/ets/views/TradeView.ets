@@ -56,6 +56,22 @@ export struct TradeView {
    * 避免 @Prop 迟一拍把玩家刚在主页改的档位顶回去。
    */
   @Prop difficulty: number = DIFF_NORMAL;
+  /**
+   * 应用前后台状态（EntryAbility.onForeground/onBackground 写入）。
+   *
+   * 为什么必须盯着这个：切后台／锁屏**不会**触发 aboutToDisappear，
+   * 组件还在、setInterval 还在跑，玩家出去几十秒回来行情已经走完一大段。
+   * 这里一旦检测到转后台就立刻暂停 + 存档，回来时停在原地等他点继续。
+   */
+  @StorageLink('app_foreground') @Watch('onForegroundChange') foreground: boolean = true;
+  /** 是否因切后台而被自动暂停（用于回前台时给一句提示） */
+  @State pausedByBackground: boolean = false;
+  /**
+   * 返回键存档信号（App.onBackPress 写入当前时间戳）。
+   * 值用 number 而不是 boolean：同一次 tick 里「置 false 再置 true」会被
+   * 状态管理合并成没变化，@Watch 不触发。时间戳保证每次值都不同。
+   */
+  @StorageLink('return_pending') @Watch('onReturnPending') returnPending: number = 0;
   /** 返回上一级（由 App 页注入） */
   onBack: () => void = () => {};
   /** 查看结算复盘（由 App 页注入） */
@@ -195,6 +211,87 @@ export struct TradeView {
       clearTimeout(this.newsTimer);
       this.newsTimer = -1;
     }
+  }
+
+  /**
+   * 前后台切换回调。
+   *
+   * 转到后台：**先存档再暂停**。存档放前面是因为进程可能被系统回收，
+   * 而 setInterval 在后台并不会老实等着，先落盘才安全。
+   * 回到前台：保持暂停状态，由玩家自己点「继续」，不自动恢复 ——
+   * 自动恢复等于把「回来时发生了什么」这件事藏起来，玩家会莫名其妙亏钱。
+   */
+  onForegroundChange(): void {
+    if (this.finished || this.bankrupt) {
+      return;
+    }
+    if (!this.foreground) {
+      // 已经在暂停状态就不必再处理，避免重复存档
+      if (this.paused) {
+        return;
+      }
+      this.saveSnapshot();
+      this.stopPlay();
+      this.paused = true;
+      this.pausedByBackground = true;
+      return;
+    }
+    /*
+     * 回到前台：行情仍保持暂停，但必须告诉玩家一声。
+     * 不说的话他会看到「进度条不动、按钮写着继续」，以为是卡死了。
+     * 提示完就把标志清掉，免得每次回前台都弹一遍。
+     */
+    if (this.pausedByBackground) {
+      this.pausedByBackground = false;
+      this.showTip('已为你暂停行情，点「继续」接着走');
+    }
+  }
+
+  /**
+   * 收到返回键信号：先存档，再弹「退出这一局？」。
+   *
+   * 为什么存档必须由本组件做：行情游标、账户快照、随机盘的生成器状态
+   * 都只存在于 TradeView 里，App 页拿不到。
+   */
+  onReturnPending(): void {
+    // 0 是初始值，不是有效信号；其余任何时间戳都表示「玩家按了返回键」
+    if (this.returnPending <= 0) {
+      return;
+    }
+    if (this.finished || this.bankrupt) {
+      // 已结束的对局没有可丢的进度，直接返回
+      this.onBack();
+      return;
+    }
+    this.saveSnapshot();
+    this.stopPlay();
+    this.paused = true;
+    // 弹窗放在下一个 tick：@Watch 回调时视图树可能还在更新中，
+    // 同帧弹窗偶发不显示，延一帧最稳。
+    setTimeout(() => {
+      const ctx = this.getUIContext();
+      ctx.showAlertDialog({
+        title: '退出这一局？',
+        message: '进度已保存，下次可从主页「继续上一局」接着玩。',
+        autoCancel: true,
+        primaryButton: {
+          value: '继续玩',
+          action: () => {
+            // 玩家选择继续：把刚才因为暂停停下的行情接上。
+            // 但如果这期间应用已经切到后台，就别再启动 —— 那会造成「后台还在跑」
+            if (this.foreground) {
+              this.startPlay();
+            }
+          }
+        },
+        secondaryButton: {
+          value: '退出',
+          action: () => {
+            this.onBack();
+          }
+        }
+      });
+    }, 0);
   }
 
   async loadScenario(id: string): Promise<void> {

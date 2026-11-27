@@ -1,4 +1,5 @@
 import { AppConfig } from '../config/AppConfig';
+import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { SaveService, SaveSnapshot } from '../core/SaveService';
 import { DifficultyService } from '../services/DifficultyService';
 import { TutorialService } from '../services/TutorialService';
@@ -12,6 +13,16 @@ import { SettingsView } from '../views/SettingsView';
 import { TradeView } from '../views/TradeView';
 import { TutorialView } from '../views/TutorialView';
 import { WelcomeView } from '../views/WelcomeView';
+
+/**
+ * 返回键存档信号。
+ * App 页拦截到返回键后写入当前时间戳，TradeView 的 @Watch 收到就落盘并弹确认框。
+ *
+ * 为什么用信号而不是直接调方法：App 页拿不到 TradeView 实例，
+ * 而行情游标、账户、随机盘生成器状态都只在 TradeView 里。
+ * 为什么值用 number 而不是 boolean：见 onBackPress 里的说明。
+ */
+const KEY_RETURN_PENDING: string = 'return_pending';
 
 /**
  * 应用唯一入口页：用状态机切换四个视图
@@ -46,12 +57,68 @@ struct App {
   }
 
   /**
+   * 手机物理返回键。
+   *
+   * 返回 true = 本次已处理，系统不再往下走（不退出应用）；
+   * 返回 false = 交给系统默认行为（退出）。
+   *
+   * 为什么必须在这里拦：
+   * - 交易页：直接退出会丢掉没落盘的进度，必须先让 TradeView 存档再问一句
+   * - 二级页面（历史列表 / 成就 / 战绩 / 设置等）：退回主页，而不是把整个 App 关掉
+   * - 主页 / 结算页：走系统默认，正常退出
+   *
+   * 注意：App 页**没有**能力直接保存交易进度 —— 行情游标、账户、随机盘的
+   * 生成器状态全在 TradeView 里。所以这里只发一个信号（return_pending），
+   * 由 TradeView 的 @Watch 收到后落盘，然后自己弹退出确认框。
+   */
+  onBackPress(): boolean {
+    if (this.view === 'trade') {
+      /*
+       * 用时间戳而不是 true/false 当信号值。
+       *
+       * 原因：如果写成「先置 false 再置 true」，两次写入发生在同一个 tick 里，
+       * 状态管理可能把它们合并成「还是 true」而不触发 @Watch —— 玩家按了第二次
+       * 返回键就没反应。用时间戳保证每次的值都不同，@Watch 每次都能收到。
+       */
+      AppStorage.setOrCreate<number>(KEY_RETURN_PENDING, Date.now());
+      return true;
+    }
+    if (this.view === 'settings') {
+      // 设置页要回到进来时那个页面，不能一律甩回主页
+      this.view = this.settingsFrom;
+      return true;
+    }
+    if (this.view !== 'home' && this.view !== 'result' && this.view !== 'welcome') {
+      // 其余二级页面统一退回主页
+      this.view = 'home';
+      return true;
+    }
+    // 主页 / 结算页 / 欢迎页：交给系统，正常退出
+    return false;
+  }
+
+  /**
    * 首次启动先问是不是新手；选了新手但没看完的，下次接着看。
    *
    * 注意：判断依据只能用「是否已经做过引导选择」这一个事实，
    * 不能拿 PREVIEW_MODE 之类的构建开关来短路 —— 那会把真机的新手引导一并关掉。
    */
   aboutToAppear(): void {
+    /*
+     * 键盘避让模式：RESIZE 让页面在键盘弹起时**压缩**可用高度，
+     * 而不是默认的 OFFSET（整页上抬）。
+     *
+     * 交易页的输入框在页面中下部（下单金额、贷款金额、股数），
+     * 默认上抬会把顶部的价格、持仓卡片整块顶出屏幕，
+     * 玩家填金额时看不到自己在什么价位操作，很容易填错。
+     * 压缩模式下这些内容还在原位，只是可视区域变短。
+     */
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (err) {
+      const e = err as Error;
+      console.info(`[StockLab] 设置键盘避让模式失败: ${e.message}`);
+    }
     if (TutorialService.needsWelcome) {
       this.view = 'welcome';
     } else if (TutorialService.pendingTutorial) {

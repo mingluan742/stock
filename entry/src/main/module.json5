@@ -10,6 +10,20 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "metadata": [
+      {
+        /*
+         * 让页面避让摄像头挖孔。
+         *
+         * 默认行为：ArkUI 会把 UI 布局在「安全区」内，状态栏和底部手势条是自动避开的，
+         * 但**挖孔/刘海区域不算安全区**——页面会直接铺到挖孔下面，
+         * 顶栏标题在左上角挖孔的机型上会被挡掉一截。
+         * 这个配置从 API 12 起支持，本项目 compatibleSdkVersion 是 24，可用。
+         */
+        "name": "avoid_cutout",
+        "value": "true"
+      }
+    ],
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET",
