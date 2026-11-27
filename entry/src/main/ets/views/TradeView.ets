@@ -143,6 +143,18 @@ export struct TradeView {
   @State showStockPicker: boolean = false;
   @State introText: string = '';
 
+  // ===== 平仓结果弹窗 =====
+  /** 是否展示平仓结果（一键平仓后弹一次，代替干巴巴的 toast） */
+  @State showCloseResult: boolean = false;
+  /** 本次平仓的已实现盈亏（正=赚 负=亏），决定弹窗是恭喜还是安慰 */
+  @State closePnl: number = 0;
+  /** 弹窗副标题：说明平的是什么仓 */
+  @State closeDesc: string = '';
+  /** 本次平仓股数 */
+  @State closeQty: number = 0;
+  /** 是否为「平仓结果弹窗」引起的暂停（弹窗关掉后要自动继续） */
+  @State pausedByResult: boolean = false;
+
   private prices: number[] = [];
   private currentPrice: number = 0;
   private lastRatio: number = 0;
@@ -1279,17 +1291,56 @@ export struct TradeView {
       this.tradeTip = this.stockTabs.length > 0 ? '当前股票没有持仓' : '当前没有持仓';
       return;
     }
-    const r: Result<Account> = shares > 0
-      ? t.sell(this.currentPrice, t.sellableShares(sid), this.lastRatio, sid)
-      : t.buy(this.currentPrice, -shares, this.lastRatio, 1, sid);
+    // 平仓前先记下成交笔数：成交后只取新增那条的 realized，
+    // 不能直接拿「最后一条」—— 万一平仓被拒，最后一条还是上一笔的历史记录
+    const txBefore: number = t.tradeRecords.length;
+    const isLong: boolean = shares > 0;
+    const qty: number = isLong ? t.sellableShares(sid) : -shares;
+    const r: Result<Account> = isLong
+      ? t.sell(this.currentPrice, qty, this.lastRatio, sid)
+      : t.buy(this.currentPrice, qty, this.lastRatio, 1, sid);
     if (r.ok) {
       this.tradeTip = '';
-      this.showTip('已一键平仓');
+      const pnl: number = this.realizedOfNewTx(txBefore);
       this.syncAccount();
       this.saveSnapshot();
       this.checkAchievements();
+      // 用结果弹窗替代 toast：平仓是这一局里信息量最大的一步，
+      // 玩家最想知道的不是「成功了」，而是「这单赚了还是亏了、赚了多少」
+      this.closePnl = pnl;
+      this.closeQty = Math.abs(qty);
+      this.closeDesc = isLong
+        ? `${this.scenarioName} 多头仓位已结清`
+        : `${this.scenarioName} 空头仓位已回补`;
+      this.showCloseResult = true;
+      // 弹窗期间停住行情，否则结果还没看清价格又跑了
+      if (!this.paused && !this.finished) {
+        this.stopPlay();
+        this.paused = true;
+        this.pausedByResult = true;
+      }
     } else {
       this.tradeTip = r.message;
+    }
+  }
+
+  /** 取平仓新增的那条成交记录的已实现盈亏；取不到返回 0 */
+  private realizedOfNewTx(txBefore: number): number {
+    const recs = AppContext.getTrading().tradeRecords;
+    if (recs.length <= txBefore) {
+      return 0;
+    }
+    return recs[recs.length - 1].realized;
+  }
+
+  /** 关闭平仓结果弹窗：如果是弹窗引起的暂停，点完继续跑行情 */
+  dismissCloseResult(): void {
+    this.showCloseResult = false;
+    if (this.pausedByResult) {
+      this.pausedByResult = false;
+      if (!this.finished && !this.bankrupt) {
+        this.startPlay();
+      }
     }
   }
 
@@ -2643,6 +2694,87 @@ export struct TradeView {
         .backgroundColor('rgba(20,24,30,0.32)')
         .onClick(() => {
           this.showLoan = false;
+        })
+      }
+
+      // ===== 平仓结果弹窗 =====
+      // 按盈亏分两套文案：赚钱就恭喜，亏钱就安慰。玩家平完仓第一眼
+      // 想看的是「这单赚了还是亏了」，一个 toast 撑不起这个信息量。
+      if (this.showCloseResult) {
+        Column() {
+          Column() {
+            // 顶部圆形图标：赚=绿勾，亏=红叹号
+            Text(this.closePnl >= 0 ? '✓' : '!')
+              .fontSize(34)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.closePnl >= 0 ? AppConfig.DOWN_TEXT : AppConfig.UP_TEXT)
+              .width(72)
+              .height(72)
+              .textAlign(TextAlign.Center)
+              .borderRadius(36)
+              .backgroundColor(this.closePnl >= 0 ? AppConfig.DOWN_SOFT : AppConfig.UP_SOFT)
+
+            Text(this.closePnl > 0 ? '平仓成功，漂亮！'
+              : (this.closePnl === 0 ? '平仓成功，不赚不赔' : '平仓完成，别灰心'))
+              .fontSize(AppConfig.FS_TITLE + 4)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppConfig.COLOR_TEXT)
+              .margin({ top: 16 })
+
+            Text(`${this.closeDesc}，盈亏计入可用余额。`)
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_SECONDARY)
+              .textAlign(TextAlign.Center)
+              .margin({ top: 8 })
+              .padding({ left: 8, right: 8 })
+
+            // 盈亏数字块
+            Column() {
+              Text('本次交易盈亏')
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_SECONDARY)
+              Text(`${this.closePnl < 0 ? '-' : (this.closePnl > 0 ? '+' : '')}¥${this.formatMoney(Math.abs(this.closePnl))}`)
+                .fontSize(AppConfig.FS_DISPLAY)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.closePnl >= 0 ? AppConfig.DOWN_TEXT : AppConfig.UP_TEXT)
+                .margin({ top: 6 })
+              Text(`${this.closeQty} 股`)
+                .fontSize(AppConfig.FS_CAPTION)
+                .fontColor(AppConfig.GRAY_TERTIARY)
+                .margin({ top: 4 })
+            }
+            .width('100%')
+            .padding({ top: 16, bottom: 16 })
+            .margin({ top: 18 })
+            .borderRadius(AppConfig.RADIUS_MD)
+            .backgroundColor(this.closePnl >= 0 ? AppConfig.DOWN_SOFT : AppConfig.UP_SOFT)
+            .alignItems(HorizontalAlign.Center)
+
+            Button('知道了')
+              .width('100%')
+              .height(48)
+              .fontSize(AppConfig.FS_TITLE)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor(this.closePnl >= 0 ? AppConfig.COLOR_DOWN : AppConfig.COLOR_UP)
+              .fontColor(AppConfig.LIGHT_CARD)
+              .borderRadius(AppConfig.RADIUS_MD)
+              .margin({ top: 20 })
+              .onClick(() => {
+                this.dismissCloseResult();
+              })
+          }
+          .width(320)
+          .padding(24)
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .alignItems(HorizontalAlign.Center)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('rgba(20,24,30,0.42)')
+        .onClick(() => {
+          this.dismissCloseResult();
         })
       }
     }
