@@ -11,3 +11,9 @@
 **/.test
 /.appanalyzer
 .watermark_tmp/
+
+# 临时调试产物（不进仓库）
+_*.log
+_verify_*.py
+_c.log
+_p.log
