@@ -104,7 +104,11 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     loanAllowed: false,
     maxLoanMultiple: 0,
     maxDebtMultiple: 5,
-    warnRatio: 0.35,
+    // 困难档两条线必须满足 warnRatio < liquidateRatio，否则预警永远不会在强平之前触发。
+    // 强平线 40%：反向波动 1% 就可能爆仓；预警线 30%：留出约 10 个百分点的补仓窗口。
+    // （早期版本写成 warn 0.35 / liquidate 0.4 只是「预警在强平线下方」的无效配置，
+    //   困难档实际上从来没有预警过，见报告 3.3 问题 P2。）
+    warnRatio: 0.3,
     liquidateRatio: 0.4,
     annualRate: 0.15
   }

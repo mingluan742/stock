@@ -141,5 +141,5 @@ export class AppConfig {
    *
    * 开发期需要看图表结构时再改回 true 即可。
    */
-  static readonly PREVIEW_MODE: boolean = true;
+  static readonly PREVIEW_MODE: boolean = false;
 }
