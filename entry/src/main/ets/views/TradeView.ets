@@ -1744,6 +1744,12 @@ export struct TradeView {
             .width(26)
             .height(AppConfig.FS_DISPLAY)
             .textAlign(TextAlign.Center)
+            .stateStyles({
+              pressed: {
+                .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                .borderRadius(AppConfig.RADIUS_SM)
+              }
+            })
             .onClick(() => {
               this.stopPlay();
               this.onBack();
@@ -1772,6 +1778,12 @@ export struct TradeView {
             .fontSize(AppConfig.FS_TITLE)
             .fontColor(AppConfig.GRAY_SECONDARY)
             .padding({ left: 8, right: 6, top: 4, bottom: 4 })
+            .stateStyles({
+              pressed: {
+                .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                .borderRadius(AppConfig.RADIUS_SM)
+              }
+            })
             .onClick(() => {
               this.togglePause();
             })
@@ -1780,6 +1792,12 @@ export struct TradeView {
               .fontSize(AppConfig.FS_BODY)
               .fontColor(AppConfig.COLOR_UP)
               .padding({ left: 6, right: 2, top: 4, bottom: 4 })
+              .stateStyles({
+                pressed: {
+                  .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                  .borderRadius(AppConfig.RADIUS_SM)
+                }
+              })
               .onClick(() => {
                 this.endRound();
               })
@@ -1893,6 +1911,12 @@ export struct TradeView {
             .backgroundColor(AppConfig.LIGHT_CARD)
             .borderRadius(AppConfig.RADIUS_MD)
             .border({ width: 1, color: AppConfig.LINE })
+            .stateStyles({
+              pressed: {
+                .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                .borderRadius(AppConfig.RADIUS_SM)
+              }
+            })
             .onClick(() => {
               this.showStockPicker = !this.showStockPicker;
             })
@@ -1929,6 +1953,12 @@ export struct TradeView {
                 .padding({ left: 10, right: 10, top: 9, bottom: 9 })
                 .borderRadius(AppConfig.RADIUS_SM)
                 .backgroundColor(this.activeStockId === row.id ? AppConfig.FILL_SELECTED : Color.Transparent)
+                .stateStyles({
+                  pressed: {
+                    .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                    .borderRadius(AppConfig.RADIUS_SM)
+                  }
+                })
                 .onClick(() => {
                   this.showStockPicker = false;
                   this.pickStock(row.id);
@@ -2137,6 +2167,12 @@ export struct TradeView {
                     .borderRadius(AppConfig.RADIUS_SM)
                     .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                     .margin({ right: 4 })
+                    .stateStyles({
+                      pressed: {
+                        .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                        .borderRadius(AppConfig.RADIUS_SM)
+                      }
+                    })
                     .onClick(() => {
                       this.fillMarginMax();
                     })
@@ -2292,6 +2328,12 @@ export struct TradeView {
                 .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(this.isTradingClosed() ? AppConfig.GRAY_TERTIARY : AppConfig.LIGHT_ACCENT)
                 .padding({ top: 6, bottom: 2, left: 8 })
+                .stateStyles({
+                  pressed: {
+                    .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                    .borderRadius(AppConfig.RADIUS_SM)
+                  }
+                })
                 .onClick(() => {
                   this.closeAll();
                 })
@@ -2363,6 +2405,12 @@ export struct TradeView {
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_ACCENT)
               .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+              .stateStyles({
+                pressed: {
+                  .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                  .borderRadius(AppConfig.RADIUS_SM)
+                }
+              })
               .onClick(() => {
                 this.orderExpanded = true;
               })
@@ -2480,6 +2528,12 @@ export struct TradeView {
                     .padding({ left: 6, right: 6, top: 3, bottom: 3 })
                     .borderRadius(AppConfig.RADIUS_SM)
                     .backgroundColor(this.activeStockId === row.id ? AppConfig.FILL_SELECTED : Color.Transparent)
+                    .stateStyles({
+                      pressed: {
+                        .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                        .borderRadius(AppConfig.RADIUS_SM)
+                      }
+                    })
                     .onClick(() => {
                       this.pickStock(row.id);
                     })
@@ -2685,6 +2739,12 @@ export struct TradeView {
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_ACCENT)
               .padding({ left: 10, right: 6, top: 8, bottom: 8 })
+              .stateStyles({
+                pressed: {
+                  .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                  .borderRadius(AppConfig.RADIUS_SM)
+                }
+              })
               .onClick(() => {
                 this.openLoan();
               })
@@ -2731,6 +2791,12 @@ export struct TradeView {
                 .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.COLOR_SUB)
                 .padding(4)
+                .stateStyles({
+                  pressed: {
+                    .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                    .borderRadius(AppConfig.RADIUS_SM)
+                  }
+                })
                 .onClick(() => {
                   this.showLoan = false;
                 })

@@ -121,6 +121,28 @@ export class AppConfig {
   /** 中性按钮底 */
   static readonly BTN_NEUTRAL: string = '#EFF1F5';
 
+  /** ===== 交互反馈（按压态）=====
+   * 只做两层：缩放 + 底色压深一档。**不要**用位移 / 改阴影 / 改字号做按压，
+   * 前两者会触发重排或每帧重算模糊，字号变化会让整行文字重新排版。
+   *
+   * 缩放比例随面积反比：整块卡片 2% 已经足够，按钮 3%，小胶囊才用到 6%。
+   * 面积越大比例越要小，否则看起来像整页在抖。
+   */
+  /** 大卡（历史 / 随机 / 汇率 / 继续上一局） */
+  static readonly PRESS_SCALE_CARD: number = 0.98;
+  /** 按钮（买入 / 卖出 / 确认） */
+  static readonly PRESS_SCALE_BUTTON: number = 0.97;
+  /** 列表细条（成就 / 战绩）—— 整行缩放太明显，只压 1% */
+  static readonly PRESS_SCALE_ROW: number = 0.99;
+  /** 小胶囊 / 标签 */
+  static readonly PRESS_SCALE_CHIP: number = 0.94;
+  /** 白卡按下后的底色（原 #FFFFFF，压深一档但不脏） */
+  static readonly PRESS_FILL_CARD: string = '#F4F6F9';
+  /** 金卡按下后的底色（原 #FDF8EC） */
+  static readonly PRESS_FILL_GOLD: string = '#F7EDD5';
+  /** 无底色元素（纯文字链、难度卡标题行）按下时的浅填充 */
+  static readonly PRESS_FILL_FLAT: string = '#F2F4F7';
+
   /** ===== 预览器开关 =====
    * Previewer 有几条硬限制，真机上完全正常、但预览器里会白屏或崩溃：
    * 1. 自定义组件里嵌套 Canvas（行情图）渲染失败 → 预览时换纯布局的 SimpleChart

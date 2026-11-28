@@ -178,6 +178,12 @@ export struct HomeView {
           .backgroundColor(AppConfig.LIGHT_GOLD_BG)
           .borderRadius(AppConfig.RADIUS_MD)
           .border({ width: 1, color: AppConfig.LIGHT_GOLD_LINE })
+          .stateStyles({
+            pressed: {
+              .backgroundColor(AppConfig.PRESS_FILL_GOLD)
+            }
+          })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppConfig.PRESS_SCALE_CARD })
           .onClick(() => {
             this.resumeGame();
           })
@@ -208,10 +214,16 @@ export struct HomeView {
               .fontColor(AppConfig.GRAY_TERTIARY)
               .margin({ left: 4 })
           }
-          .width('100%')
-          .onClick(() => {
-            this.difficultyExpanded = !this.difficultyExpanded;
-          })
+        .width('100%')
+        .borderRadius(AppConfig.RADIUS_SM)
+        .stateStyles({
+          pressed: {
+            .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+          }
+        })
+        .onClick(() => {
+          this.difficultyExpanded = !this.difficultyExpanded;
+        })
 
           if (this.difficultyExpanded) {
             DifficultyPanel({
@@ -274,6 +286,12 @@ export struct HomeView {
         .backgroundColor(AppConfig.LIGHT_CARD)
         .borderRadius(AppConfig.RADIUS_LG)
         .shadow({ radius: 16, color: 'rgba(16,24,40,0.06)', offsetX: 0, offsetY: 4 })
+        .stateStyles({
+          pressed: {
+            .backgroundColor(AppConfig.PRESS_FILL_CARD)
+          }
+        })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppConfig.PRESS_SCALE_CARD })
         .onClick(() => {
           this.goHistory();
         })
@@ -306,6 +324,12 @@ export struct HomeView {
         .backgroundColor(AppConfig.LIGHT_GOLD_BG)
         .borderRadius(AppConfig.RADIUS_LG)
         .border({ width: 1, color: AppConfig.LIGHT_GOLD_LINE })
+        .stateStyles({
+          pressed: {
+            .backgroundColor(AppConfig.PRESS_FILL_GOLD)
+          }
+        })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppConfig.PRESS_SCALE_CARD })
         .onClick(() => {
           this.goRandom();
         })
@@ -338,6 +362,12 @@ export struct HomeView {
         .backgroundColor(AppConfig.LIGHT_CARD)
         .borderRadius(AppConfig.RADIUS_LG)
         .shadow({ radius: 16, color: 'rgba(16,24,40,0.06)', offsetX: 0, offsetY: 4 })
+        .stateStyles({
+          pressed: {
+            .backgroundColor(AppConfig.PRESS_FILL_CARD)
+          }
+        })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppConfig.PRESS_SCALE_CARD })
         .onClick(() => {
           this.onGoRate();
         })
@@ -372,6 +402,12 @@ export struct HomeView {
         .padding({ left: 20, right: 16 })
         .backgroundColor(AppConfig.LIGHT_CARD)
         .borderRadius(AppConfig.RADIUS_MD)
+        .stateStyles({
+          pressed: {
+            .backgroundColor(AppConfig.PRESS_FILL_CARD)
+          }
+        })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppConfig.PRESS_SCALE_ROW })
         .onClick(() => {
           this.onGoAchievement();
         })
@@ -400,6 +436,12 @@ export struct HomeView {
         .margin({ top: 12 })
         .backgroundColor(AppConfig.LIGHT_CARD)
         .borderRadius(AppConfig.RADIUS_MD)
+        .stateStyles({
+          pressed: {
+            .backgroundColor(AppConfig.PRESS_FILL_CARD)
+          }
+        })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppConfig.PRESS_SCALE_ROW })
         .onClick(() => {
           this.onGoRecord();
         })
@@ -410,6 +452,11 @@ export struct HomeView {
             .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.GRAY_TERTIARY)
             .padding({ top: 12, bottom: 12 })
+            .stateStyles({
+              pressed: {
+                .fontColor(AppConfig.LIGHT_TEXT)
+              }
+            })
             .onClick(() => {
               this.onGoTutorial();
             })
@@ -417,6 +464,11 @@ export struct HomeView {
             .fontSize(AppConfig.FS_CAPTION)
             .fontColor(AppConfig.GRAY_TERTIARY)
             .padding({ top: 12, bottom: 12 })
+            .stateStyles({
+              pressed: {
+                .fontColor(AppConfig.LIGHT_TEXT)
+              }
+            })
             .onClick(() => {
               this.onGoSettings();
             })
