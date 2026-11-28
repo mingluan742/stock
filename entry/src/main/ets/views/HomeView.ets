@@ -238,12 +238,14 @@ export struct HomeView {
         .borderRadius(AppConfig.RADIUS_MD)
         .border({ width: 1, color: AppConfig.LIGHT_LINE })
 
-        // 分组说明：把「设置」和「开局入口」分开，避免一整列卡片糊在一起
+        // 分组说明：把「设置」和「开局入口」分开，避免一整列卡片糊在一起。
+        // 上间距刻意给到 40：难度卡是「设置」，下面是「玩法入口」，
+        // 两者性质不同，留白要比卡片之间的 16 明显大一截才切得开。
         Text('开始一局')
           .fontSize(AppConfig.FS_CAPTION)
           .fontColor(AppConfig.GRAY_TERTIARY)
           .width('100%')
-          .margin({ top: 26, bottom: 10 })
+          .margin({ top: 40, bottom: 14 })
 
         // 入口 1：历史剧本
         Row() {
