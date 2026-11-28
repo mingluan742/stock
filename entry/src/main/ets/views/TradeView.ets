@@ -197,6 +197,28 @@ export struct TradeView {
    */
   private marginCallArmed: boolean = true;
 
+  // ===== 融资确认弹窗（杠杆下单前必须过这一关）=====
+  /**
+   * 杠杆不是「参数」，是**借款**。所以点买入时不能直接成交，
+   * 必须先告诉玩家这次要借多少、每天利息多少、借完总负债到多少，
+   * 玩家确认后才真正下单 —— 这就是「贷款只能手动」的落地方式。
+   */
+  @State showBorrowConfirm: boolean = false;
+  /** 本次将融资的金额 */
+  @State borrowConfirmAmount: number = 0;
+  /** 本次融资的每日利息 */
+  @State borrowConfirmDaily: number = 0;
+  /** 本次融资的年化利率 */
+  @State borrowConfirmRate: number = 0;
+  /** 成交后的总负债 */
+  @State borrowConfirmTotalDebt: number = 0;
+  /** 成交后的维持担保比例（0 表示无负债） */
+  @State borrowConfirmRatio: number = 0;
+  /** 待确认的买入股数 */
+  private pendingBuyQty: number = 0;
+  /** 下单面板里的融资提示（"本次融资 ¥90,000 · 日息 ¥197"） */
+  @State borrowPreviewText: string = '';
+
   private prices: number[] = [];
   private currentPrice: number = 0;
   private lastRatio: number = 0;
@@ -1289,6 +1311,62 @@ export struct TradeView {
     return qty;
   }
 
+  /** 本次买入的融资额（与 TradingService.buy 共用同一公式，保证弹窗数 = 实借数） */
+  previewBorrow(): number {
+    return AppContext.getTrading().plannedBorrow(this.currentPrice, this.previewBuyQty(), this.leverage);
+  }
+
+  /**
+   * 融资买入前的确认：把「借多少、每天利息多少、借完总负债多少」摆到台面上。
+   * 玩家确认后才会真正调用 buy —— 未确认的融资不会发生。
+   */
+  openBorrowConfirm(qty: number, borrow: number): void {
+    const t = AppContext.getTrading();
+    const net: number = t.netAsset(this.currentPrice, this.stockId());
+    const debtAfter: number = t.debt + borrow;
+    this.pendingBuyQty = qty;
+    this.borrowConfirmAmount = borrow;
+    this.borrowConfirmDaily = t.plannedDailyInterest(borrow);
+    this.borrowConfirmRate = t.dailyRate * 250;
+    this.borrowConfirmTotalDebt = debtAfter;
+    // 融资买入不改变净资产（现金换成了持仓，同时多了一笔等额负债），
+    // 所以成交后的担保比例可以按「净资产 + 新负债」直接推出
+    this.borrowConfirmRatio = debtAfter > 0 ? (net + debtAfter) / debtAfter : 0;
+    this.showBorrowConfirm = true;
+  }
+
+  cancelBorrowConfirm(): void {
+    this.showBorrowConfirm = false;
+    this.pendingBuyQty = 0;
+    this.tradeTip = '已取消融资买入';
+  }
+
+  confirmBorrowAndBuy(): void {
+    const qty: number = this.pendingBuyQty;
+    this.showBorrowConfirm = false;
+    this.pendingBuyQty = 0;
+    if (qty > 0) {
+      this.executeBuy(qty);
+    }
+  }
+
+  /** 真正下单（融资单要先过确认弹窗） */
+  private executeBuy(qty: number): void {
+    const t = AppContext.getTrading();
+    const before: number = t.shares(this.stockId());
+    const r: Result<Account> = t.buy(this.currentPrice, qty, this.lastRatio, this.leverage, this.stockId());
+    if (r.ok) {
+      this.tradeTip = '';
+      this.showTip(before < 0 ? `平空 ${qty} 股成交` : `买入 ${qty} 股成交`);
+      this.syncAccount();
+      this.saveSnapshot();
+      this.checkAchievements();
+    } else {
+      this.tradeTip = r.message;
+    }
+  }
+
+
   /** 卖出方向的数量：多头时只平多（受 T+1 限制），空头时加空，无持仓时开空 */
   previewSellQty(): number {
     const t = AppContext.getTrading();
@@ -1321,6 +1399,14 @@ export struct TradeView {
     const fee: number = notional * this.currentFeeRate();
     this.notionalText = this.formatMoney(notional);
     this.feePreviewText = this.formatMoney(fee);
+
+    // 融资不是免费额度，先把「借多少、每天多少利息」写在按钮上方
+    const borrow: number = this.previewBorrow();
+    if (borrow > 0.5) {
+      this.borrowPreviewText = `本次融资 ¥${this.formatMoney(borrow)} · 日息 ¥${this.formatMoney(t.plannedDailyInterest(borrow))}`;
+    } else {
+      this.borrowPreviewText = '';
+    }
 
     const buyQty: number = this.previewBuyQty();
     const sellQty: number = this.previewSellQty();
@@ -1386,18 +1472,13 @@ export struct TradeView {
       this.tradeTip = '请填写保证金，并确认行情已就绪';
       return;
     }
-    const t = AppContext.getTrading();
-    const before: number = t.shares(this.stockId());
-    const r: Result<Account> = t.buy(this.currentPrice, qty, this.lastRatio, this.leverage, this.stockId());
-    if (r.ok) {
-      this.tradeTip = '';
-      this.showTip(before < 0 ? `平空 ${qty} 股成交` : `买入 ${qty} 股成交`);
-      this.syncAccount();
-      this.saveSnapshot();
-      this.checkAchievements();
-    } else {
-      this.tradeTip = r.message;
+    // 需要融资就先问一遍：这次要借多少、利息多少，玩家点头才算借
+    const borrow: number = AppContext.getTrading().plannedBorrow(this.currentPrice, qty, this.leverage);
+    if (borrow > 0.5) {
+      this.openBorrowConfirm(qty, borrow);
+      return;
     }
+    this.executeBuy(qty);
   }
 
   /** 卖出：多头时平多（受 T+1），空头时加空，无持仓时开空 */
@@ -2177,6 +2258,27 @@ export struct TradeView {
             .width('100%')
             .margin({ top: 10 })
 
+            // 融资额与日息必须写在按钮前面：让玩家在点下去之前就知道自己在借钱
+            if (this.borrowPreviewText !== '') {
+              Row() {
+                Text('融资')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.WARN)
+                  .fontWeight(FontWeight.Medium)
+                Text(this.borrowPreviewText)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                  .margin({ left: 6 })
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .margin({ top: 8 })
+              .borderRadius(AppConfig.RADIUS_SM)
+              .backgroundColor(AppConfig.FILL_SOFT)
+              .alignItems(VerticalAlign.Center)
+            }
+
             if (this.tradeTip !== '') {
               Text(this.tradeTip)
                 .fontSize(AppConfig.FS_CAPTION)
@@ -2933,6 +3035,124 @@ export struct TradeView {
         .onClick(() => {
           this.dismissCloseResult();
         })
+      }
+
+      // ===== 融资确认弹窗 =====
+      // 杠杆不是参数，是借钱。所以点买入先停在这里：
+      // 借多少、每天多少利息、借完总负债和担保比例到多少，全部摆明，确认才成交。
+      if (this.showBorrowConfirm) {
+        Column() {
+          Column() {
+            Text('融资买入')
+              .fontSize(AppConfig.FS_TITLE + 4)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppConfig.COLOR_TEXT)
+
+            Text('自有资金不足，需要向系统融资。这笔钱会计入负债并按日计息。')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_SECONDARY)
+              .textAlign(TextAlign.Center)
+              .lineHeight(19)
+              .margin({ top: 8 })
+              .padding({ left: 2, right: 2 })
+
+            Column() {
+              Row() {
+                Text('本次融资')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                Blank()
+                Text(`¥${this.formatMoney(this.borrowConfirmAmount)}`)
+                  .fontSize(AppConfig.FS_NUM)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(AppConfig.WARN)
+              }
+              .width('100%')
+
+              Row() {
+                Text(`日息（年化 ${(this.borrowConfirmRate * 100).toFixed(0)}%）`)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                Blank()
+                Text(`¥${this.formatMoney(this.borrowConfirmDaily)}`)
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(AppConfig.COLOR_TEXT)
+              }
+              .width('100%')
+              .margin({ top: 8 })
+
+              Divider()
+                .color(AppConfig.LIGHT_LINE)
+                .margin({ top: 10, bottom: 10 })
+
+              Row() {
+                Text('成交后总负债')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                Blank()
+                Text(`¥${this.formatMoney(this.borrowConfirmTotalDebt)}`)
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(AppConfig.COLOR_TEXT)
+              }
+              .width('100%')
+
+              Row() {
+                Text('维持担保比例')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                Blank()
+                Text(this.borrowConfirmRatio > 0
+                  ? `${(this.borrowConfirmRatio * 100).toFixed(0)}%`
+                  : '—')
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(this.borrowConfirmRatio > 0 && this.borrowConfirmRatio < 1.3
+                    ? AppConfig.COLOR_UP
+                    : AppConfig.COLOR_TEXT)
+              }
+              .width('100%')
+              .margin({ top: 8 })
+            }
+            .width('100%')
+            .padding(14)
+            .margin({ top: 16 })
+            .backgroundColor(AppConfig.FILL_SOFT)
+            .borderRadius(AppConfig.RADIUS_MD)
+            .alignItems(HorizontalAlign.Start)
+
+            Button(`确认借入并买入`)
+              .width('100%')
+              .height(46)
+              .fontSize(AppConfig.FS_TITLE)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor(AppConfig.COLOR_ACCENT)
+              .fontColor(AppConfig.COLOR_TEXT)
+              .borderRadius(AppConfig.RADIUS_MD)
+              .margin({ top: 18 })
+              .onClick(() => {
+                this.confirmBorrowAndBuy();
+              })
+
+            Button('取消')
+              .width('100%')
+              .height(42)
+              .fontSize(AppConfig.FS_BODY)
+              .backgroundColor(Color.Transparent)
+              .fontColor(AppConfig.GRAY_SECONDARY)
+              .margin({ top: 6 })
+              .onClick(() => {
+                this.cancelBorrowConfirm();
+              })
+          }
+          .width(320)
+          .padding(22)
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .alignItems(HorizontalAlign.Center)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('rgba(20,24,30,0.42)')
       }
 
       // ===== 追缴保证金弹窗 =====

@@ -272,7 +272,12 @@ export class TradingService {
 
   /**
    * 买入：涨停封板不可买
-   * leverage > 1 时按保证金交易，不足部分自动融资（计入负债）
+   *
+   * leverage > 1 走融资买入：自有现金只出保证金，缺口由系统融资。
+   * 这笔钱**是真实负债** —— 计入负债栏、按年化利率每日计息、可提前还款，
+   * 与现实券商融资完全同口径。界面必须先弹窗告知借多少、日息多少，
+   * 玩家确认后才调用本方法（见 TradeView.confirmBuy）。
+   *
    * stockId：多标的模式指定目标股票，单标的传 null
    */
   buy(price: number, qty: number, dayRatio: number, leverage: number = 1, stockId: string | null = null): Result<Account> {
@@ -297,16 +302,19 @@ export class TradingService {
         return Result.fail<Account>('现金不足（含手续费）');
       }
     } else {
-      // 杠杆：按倍数强制配资，自有资金只承担保证金（上限随难度变化）
+      // 杠杆 = 融资买入（与现实券商一致）：
+      // 自有资金只出保证金，缺口由系统替你融资，计入负债、按年化利率每日计息，
+      // 可随时在贷款面板提前还款；平仓所得优先抵扣这笔负债。
       const lev: number = Math.min(leverage, this.diff.maxLeverage);
       if (lev > this.maxLeverageValue) {
         this.maxLeverageValue = lev;
       }
-      const margin: number = amount / lev;
+      // 与下单确认弹窗共用同一公式，避免「弹窗说借 90 万、实际记 90.3 万」
+      const borrowAmt: number = this.plannedBorrow(price, qty, leverage);
+      const margin: number = amount - borrowAmt;
       if (this.account.cash < margin + fee) {
-        return Result.fail<Account>(`保证金不足，需 ${Math.round(margin + fee)}`);
+        return Result.fail<Account>(`保证金不足，需保证金 ${Math.round(margin)} + 手续费 ${Math.round(fee)}`);
       }
-      const borrowAmt: number = amount - margin;
       // 总债务上限的基数只能算「杠杆融资」那部分：
       // 用 this.debt（含普通借款与利息）会把已借的周转资金重复计入，
       // 还款时又会出现「还了钱却还是不给融资」的错位
@@ -476,6 +484,36 @@ export class TradingService {
     const perShare: number = price * (1 + this.rules.feeRate);
     const qty: number = Math.floor(budget / perShare / 100) * 100;
     return qty > 0 ? qty : 0;
+  }
+
+  /**
+   * 本次买入将由系统融资的金额（纯计算，不改任何状态）。
+   *
+   * 界面在下单前拿它显示「本次将借入 X 元、日息 Y 元」，
+   * 玩家确认后才真正下单 —— 这就是「贷款只能手动」的落地方式：
+   * 没经过确认的融资不会发生。
+   */
+  plannedBorrow(price: number, qty: number, leverage: number): number {
+    if (price <= 0 || qty <= 0) {
+      return 0;
+    }
+    let lev: number = leverage;
+    if (lev < 1) {
+      lev = 1;
+    }
+    if (lev > this.diff.maxLeverage) {
+      lev = this.diff.maxLeverage;
+    }
+    if (lev <= 1) {
+      return 0;
+    }
+    const amount: number = price * qty;
+    return amount - amount / lev;
+  }
+
+  /** 本次融资的每日利息（按当前难度年化 / 250 个交易日） */
+  plannedDailyInterest(borrow: number): number {
+    return borrow * this.dailyRate;
   }
 
   /** 累计手续费 */
@@ -661,6 +699,30 @@ export class TradingService {
       marketValue = this.pos(null).shares * price;
     }
     return this.account.cash + marketValue - this.debt;
+  }
+
+  /**
+   * 维持担保比例 =（现金 + 持仓市值）/ 负债，与现实券商的维保比例同义。
+   * 没有负债时返回 -1（表示「无穷大」，界面显示为「—」）。
+   * 券商的追保线通常是 130%，这里只作为参考指标展示，
+   * 实际强平仍按各档的 liquidateRatio 执行（难度调参依赖它，不轻易改口径）。
+   */
+  maintenanceRatio(price: number, stockId: string | null = null): number {
+    const debt: number = this.debt;
+    if (debt <= 0) {
+      return -1;
+    }
+    let marketValue: number = 0;
+    if (this.positions !== null) {
+      for (const id of this.positions.keys()) {
+        const p: Position = this.positions.get(id) as Position;
+        const px: number | undefined = this.valuationPrices.get(id);
+        marketValue += p.shares * (px === undefined ? price : px);
+      }
+    } else {
+      marketValue = this.pos(stockId).shares * price;
+    }
+    return (this.account.cash + marketValue) / debt;
   }
 
   /** 多标的：更新每只股票的估值价（每个交易日推进时调用） */
