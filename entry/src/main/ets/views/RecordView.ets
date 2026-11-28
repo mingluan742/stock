@@ -27,6 +27,8 @@ export struct RecordView {
   @State worstText: string = '';
   /** 展开查看 AI 点评的记录 id（同时只展开一条） */
   @State expandedId: string = '';
+  /** 待确认删除的记录 id（非空即弹确认框，防误触一删就没） */
+  @State pendingDeleteId: string = '';
 
   aboutToAppear(): void {
     this.loadData();
@@ -91,13 +93,29 @@ export struct RecordView {
     this.loadData();
   }
 
-  /** 删除一条 */
+  /**
+   * 删除一条。
+   * 不直接删 —— 先弹确认框。战绩是玩家攒下来的东西，
+   * 「删除」这个小字放在卡片右下角，手指一滑就容易误触，
+   * 误删之后没有任何撤销入口（数据只在本机），所以必须二次确认。
+   */
   removeId(id: string): void {
+    this.pendingDeleteId = id;
+  }
+
+  /** 确认框里点「删除」 */
+  confirmDelete(): void {
+    const id: string = this.pendingDeleteId;
+    this.pendingDeleteId = '';
+    if (id === '') {
+      return;
+    }
     AppContext.getRecords().remove(id);
     if (this.expandedId === id) {
       this.expandedId = '';
     }
     this.loadData();
+    this.showTip('已删除这条战绩');
   }
 
   /** 按 id 取记录（收藏池与最近池各查一遍） */
@@ -185,7 +203,9 @@ export struct RecordView {
   }
 
   build() {
-    Column() {
+    // Stack 而非 Column：删除确认弹窗要浮在列表之上，不能挤进布局流
+    Stack() {
+      Column() {
       // 顶栏
       Row() {
         Text('‹')
@@ -314,10 +334,82 @@ export struct RecordView {
         .fontSize(AppConfig.FS_CAPTION)
         .fontColor(AppConfig.GRAY_TERTIARY)
         .margin({ bottom: 24 })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(AppConfig.LIGHT_BG)
+
+      // ===== 删除确认弹窗 =====
+      // 战绩只存在本机、删了没法恢复，所以这里必须二次确认。
+      if (this.pendingDeleteId !== '') {
+        Column() {
+          Column() {
+            Text('删除这条战绩？')
+              .fontSize(AppConfig.FS_TITLE + 2)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppConfig.LIGHT_TEXT)
+
+            Text(`${this.scenarioOf(this.pendingDeleteId)} · ${this.pctOf(this.pendingDeleteId)}`)
+              .fontSize(AppConfig.FS_BODY)
+              .fontColor(AppConfig.LIGHT_SUB)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .margin({ top: 10 })
+
+            Text('删除后无法恢复，这条记录会从收藏与最近里一起消失。')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .margin({ top: 10 })
+
+            Row({ space: 10 }) {
+              Button('取消')
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(AppConfig.FS_BODY)
+                .backgroundColor(AppConfig.FILL)
+                .fontColor(AppConfig.GRAY_SECONDARY)
+                .borderRadius(AppConfig.RADIUS_MD)
+                .onClick(() => {
+                  this.pendingDeleteId = '';
+                })
+
+              Button('删除')
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(AppConfig.FS_BODY)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor(AppConfig.COLOR_UP)
+                .fontColor('#FFFFFF')
+                .borderRadius(AppConfig.RADIUS_MD)
+                .onClick(() => {
+                  this.confirmDelete();
+                })
+            }
+            .width('100%')
+            .margin({ top: 20 })
+          }
+          .width(300)
+          .padding(22)
+          .backgroundColor(AppConfig.LIGHT_CARD)
+          .borderRadius(AppConfig.RADIUS_LG)
+          .alignItems(HorizontalAlign.Center)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('rgba(20,24,30,0.42)')
+        // 点遮罩关闭，不误删
+        .onClick(() => {
+          this.pendingDeleteId = '';
+        })
+      }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppConfig.LIGHT_BG)
   }
 
   @Builder
