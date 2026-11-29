@@ -27,6 +27,19 @@ const MARGIN_CALL_RATIO: number = 1.15;
 /** 补仓目标同样的倍数：补到 1.15 倍线，避免刚补完下一 tick 又触发 */
 const MARGIN_CALL_TARGET: number = 1.15;
 
+/** 平仓比例快捷键：f 为占可平股数的比例，1 即全部 */
+interface CloseTick {
+  label: string;
+  f: number;
+}
+
+const CLOSE_TICKS: CloseTick[] = [
+  { label: '1/4', f: 0.25 },
+  { label: '1/3', f: 1 / 3 },
+  { label: '1/2', f: 0.5 },
+  { label: '全部', f: 1 }
+];
+
 /** 持仓总览行数据（随机盘多标的） */
 interface HoldingRow {
   id: string;
@@ -133,6 +146,12 @@ export struct TradeView {
   @State tradeTip: string = '';
   /** 参数不成立时的常驻提示（保证金不够一手等），与点击后的 tradeTip 分开 */
   @State lotHint: string = '';
+  /** 平仓/买回股数输入框：留空 = 全部可平 */
+  @State closeQtyText: string = '';
+  /** 当前最多能平多少股（0 = 无持仓，整块平仓输入不显示） */
+  @State closeMaxQty: number = 0;
+  /** 当前持仓方向：1 多 / -1 空 / 0 空仓（决定平仓区的措辞） */
+  @State positionDir: number = 0;
   /** 杠杆倍数 */
   @State leverage: number = 1;
 
@@ -1058,6 +1077,7 @@ export struct TradeView {
       return;
     }
     this.activeStockId = id;
+    this.closeQtyText = '';
     AppContext.getMarket().selectStock(id);
     // 重画当前股票的曲线与账户栏
     this.prices = AppContext.getMarket().historyPrices();
@@ -1351,25 +1371,79 @@ export struct TradeView {
     return '';
   }
 
+  /** 平仓/买回可用的最大股数：多头看 T+1 之后的可卖，空头看空头股数 */
+  maxCloseQty(): number {
+    const t = AppContext.getTrading();
+    const sid: string | null = this.stockId();
+    const shares: number = t.shares(sid);
+    if (shares > 0) {
+      return t.sellableShares(sid);
+    }
+    return shares < 0 ? -shares : 0;
+  }
+
+  /**
+   * 平仓股数。输入框留空 = 全部可平（默认行为不变）；
+   * 手输按整手向下取整，超过可平数量则截到上限。
+   */
+  closeQty(): number {
+    const max: number = this.maxCloseQty();
+    if (max <= 0) {
+      return 0;
+    }
+    const txt: string = this.closeQtyText.trim();
+    if (txt === '') {
+      return max;
+    }
+    const raw: number = parseInt(txt, 10);
+    if (isNaN(raw) || raw <= 0) {
+      return 0;
+    }
+    const lots: number = Math.floor(raw / 100) * 100;
+    return lots > max ? max : lots;
+  }
+
+  setCloseQty(v: string): void {
+    this.closeQtyText = v;
+    this.tradeTip = '';
+    this.updatePreview();
+  }
+
+  /** 按比例填平仓股数（f=1 即全部），不足一手时补到 1 手 */
+  setCloseRatio(f: number): void {
+    const max: number = this.maxCloseQty();
+    let lots: number = Math.floor(max * f / 100) * 100;
+    if (lots < 100) {
+      lots = max >= 100 ? 100 : max;
+    }
+    if (lots > max) {
+      lots = max;
+    }
+    this.closeQtyText = `${lots}`;
+    this.tradeTip = '';
+    this.updatePreview();
+  }
+
   /** 买入方向的数量：空头时只平空，不反手 */
   previewBuyQty(): number {
     const t = AppContext.getTrading();
     const sid: string | null = this.stockId();
     const shares: number = t.shares(sid);
-    const qty: number = this.previewQty();
     if (shares < 0) {
-      const cover: number = -shares;
-      // 平空是降风险动作：保证金不够时，用手里的现金能买回多少就先平多少，
-      // 否则「没钱」等于连空头都平不掉，只能干等强平。
-      const usable: number = Math.max(qty, this.affordableQtyByCash());
-      return usable > cover ? cover : usable;
+      // 平空数量由玩家在「买回股数」里定，closeQty 已按空头股数封顶
+      return this.closeQty();
     }
-    return qty;
+    return this.previewQty();
+  }
+
+  /** 平空只花现金、不借新钱；加多/开多才用滑块上的杠杆 */
+  effectiveBuyLeverage(): number {
+    return AppContext.getTrading().shares(this.stockId()) < 0 ? 1 : this.leverage;
   }
 
   /** 本次买入的融资额（与 TradingService.buy 共用同一公式，保证弹窗数 = 实借数） */
   previewBorrow(): number {
-    return AppContext.getTrading().plannedBorrow(this.currentPrice, this.previewBuyQty(), this.leverage);
+    return AppContext.getTrading().plannedBorrow(this.currentPrice, this.previewBuyQty(), this.effectiveBuyLeverage());
   }
 
   /**
@@ -1410,10 +1484,14 @@ export struct TradeView {
   private executeBuy(qty: number): void {
     const t = AppContext.getTrading();
     const before: number = t.shares(this.stockId());
-    const r: Result<Account> = t.buy(this.currentPrice, qty, this.lastRatio, this.leverage, this.stockId());
+    const r: Result<Account> = t.buy(this.currentPrice, qty, this.lastRatio, this.effectiveBuyLeverage(), this.stockId());
     if (r.ok) {
       this.tradeTip = '';
       this.showTip(before < 0 ? `平空 ${qty} 股成交` : `买入 ${qty} 股成交`);
+      if (before < 0) {
+        // 平空后股数归位，下次默认全平
+        this.closeQtyText = '';
+      }
       this.syncAccount();
       this.saveSnapshot();
       this.checkAchievements();
@@ -1423,26 +1501,15 @@ export struct TradeView {
   }
 
 
-  /** 现金（含手续费）能买回多少股，整手；平空时用作兜底 */
-  affordableQtyByCash(): number {
-    const cash: number = AppContext.getTrading().cash;
-    const perShare: number = this.currentPrice * (1 + this.currentFeeRate());
-    if (perShare <= 0 || cash <= 0) {
-      return 0;
-    }
-    return Math.floor(cash / perShare / 100) * 100;
-  }
-
-  /** 卖出方向的数量：多头时平掉全部可卖（T+1 限制内），空头时加空，无持仓时开空 */
+  /** 卖出方向的数量：多头时按「平仓股数」卖出，空头时加空，无持仓时开空 */
   previewSellQty(): number {
     const t = AppContext.getTrading();
     const sid: string | null = this.stockId();
     const shares: number = t.shares(sid);
     if (shares > 0) {
-      // 平多不花保证金：手里有票就能卖，数量只看 T+1 之后的可卖余额。
-      // 之前这里也拿保证金折算，现金不足一手时连 19800 股的老仓都平不掉，
-      // 还会弹一句「可卖持仓为 0」，和底下的「可卖 19800 股」自相矛盾。
-      return t.sellableShares(sid);
+      // 平多不花保证金：数量只由玩家在「平仓股数」里定（留空即全部可卖），
+      // 与买入共用同一块面板，但绝不拿保证金去折算卖出股数。
+      return this.closeQty();
     }
     const rules = AppContext.getMarket().rules;
     if (shares === 0 && rules !== null && !rules.shortSell) {
@@ -1466,6 +1533,10 @@ export struct TradeView {
     const fee: number = notional * this.currentFeeRate();
     this.notionalText = this.formatMoney(notional);
     this.feePreviewText = this.formatMoney(fee);
+    // 平仓输入区的显隐与措辞由它决定（0 = 没持仓）
+    this.closeMaxQty = this.maxCloseQty();
+    const posShares: number = t.shares(this.stockId());
+    this.positionDir = posShares > 0 ? 1 : (posShares < 0 ? -1 : 0);
 
     // 融资不是免费额度，先把「借多少、每天多少利息」写在按钮上方
     const borrow: number = this.previewBorrow();
@@ -1541,12 +1612,19 @@ export struct TradeView {
     }
     const qty: number = this.previewBuyQty();
     if (qty <= 0) {
+      const shares: number = AppContext.getTrading().shares(this.stockId());
       const why: string = this.orderBlockReason();
-      this.tradeTip = why !== '' ? why : '可买数量为 0，请调整保证金或杠杆';
+      if (shares < 0) {
+        this.tradeTip = '买回股数至少 1 手（100 股），留空则默认全部';
+      } else if (why !== '') {
+        this.tradeTip = why;
+      } else {
+        this.tradeTip = '可买数量为 0，请调整保证金或杠杆';
+      }
       return;
     }
     // 需要融资就先问一遍：这次要借多少、利息多少，玩家点头才算借
-    const borrow: number = AppContext.getTrading().plannedBorrow(this.currentPrice, qty, this.leverage);
+    const borrow: number = AppContext.getTrading().plannedBorrow(this.currentPrice, qty, this.effectiveBuyLeverage());
     if (borrow > 0.5) {
       this.openBorrowConfirm(qty, borrow);
       return;
@@ -1564,7 +1642,12 @@ export struct TradeView {
     const qty: number = this.previewSellQty();
     if (qty <= 0) {
       if (t.shares(this.stockId()) > 0) {
-        this.tradeTip = '可卖持仓为 0（T+1 或已全部卖出）';
+        // 持仓还在却算出 0 股：要么 T+1 全冻结，要么填的股数不足一手
+        if (this.maxCloseQty() <= 0) {
+          this.tradeTip = '可卖持仓为 0（T+1 今日买入，明天才能卖）';
+        } else {
+          this.tradeTip = '平仓股数至少 1 手（100 股），留空则默认全部';
+        }
       } else if (!this.canShort()) {
         this.tradeTip = '本市场不支持做空';
       } else {
@@ -1582,6 +1665,8 @@ export struct TradeView {
     if (r.ok) {
       this.tradeTip = '';
       this.showTip(before <= 0 ? `做空 ${qty} 股成交` : `卖出 ${qty} 股成交`);
+      // 手数重新归位：下次点「平多」还是默认全平，不会残留上次的股数
+      this.closeQtyText = '';
       this.syncAccount();
       this.saveSnapshot();
       this.checkAchievements();
@@ -2315,6 +2400,65 @@ export struct TradeView {
             .width('100%')
             .margin({ top: 10 })
             .alignItems(VerticalAlign.Top)
+
+            // 有持仓才出现：平多按「股数」卖，平空按「股数」买回。
+            // 和买入共用同一块面板，但量纲不同 —— 这里填的是股数，不是保证金。
+            if (this.closeMaxQty > 0) {
+              Row() {
+                Text(this.positionDir > 0 ? '平仓股数' : '买回股数')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.COLOR_SUB)
+                Blank()
+                Text(`可平 ${this.formatMoney(this.closeMaxQty)} 股`)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_TERTIARY)
+              }
+              .width('100%')
+              .margin({ top: 12 })
+
+              Row() {
+                TextInput({ text: this.closeQtyText, placeholder: `留空 = 全部 ${this.formatMoney(this.closeMaxQty)} 股` })
+                  .type(InputType.Number)
+                  .layoutWeight(1)
+                  .height(36)
+                  .padding({ left: 8, right: 8 })
+                  .fontSize(AppConfig.FS_BODY)
+                  .fontColor(AppConfig.COLOR_TEXT)
+                  .placeholderColor(AppConfig.GRAY_TERTIARY)
+                  .backgroundColor(Color.Transparent)
+                  .onChange((v: string) => {
+                    this.setCloseQty(v);
+                  })
+                Text('股')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.GRAY_SECONDARY)
+                  .margin({ right: 6 })
+                ForEach(CLOSE_TICKS, (tk: CloseTick) => {
+                  Text(tk.label)
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.LIGHT_ACCENT)
+                    .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+                    .backgroundColor(AppConfig.FILL_SOFT)
+                    .borderRadius(AppConfig.RADIUS_SM)
+                    .margin({ left: 4 })
+                    .stateStyles({
+                      pressed: {
+                        .backgroundColor(AppConfig.PRESS_FILL_FLAT)
+                        .borderRadius(AppConfig.RADIUS_SM)
+                      }
+                    })
+                    .onClick(() => {
+                      this.setCloseRatio(tk.f);
+                    })
+                }, (tk: CloseTick) => tk.label)
+              }
+              .width('100%')
+              .height(38)
+              .margin({ top: 6 })
+              .padding({ left: 4 })
+              .backgroundColor(AppConfig.FILL)
+              .borderRadius(AppConfig.RADIUS_MD)
+            }
 
             Row({ space: 8 }) {
               Column() {
