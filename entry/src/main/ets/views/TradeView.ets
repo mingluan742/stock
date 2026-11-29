@@ -1311,6 +1311,21 @@ export struct TradeView {
     return this.currentPrice * 100 * (1 / this.leverage + this.currentFeeRate());
   }
 
+  /** 按钮里的股数文案：上万改成「万」，否则「平多 19800 股」会被按钮挤断 */
+  qtyLabel(n: number): string {
+    if (n >= 10000) {
+      let w: string = (n / 10000).toFixed(2);
+      while (w.endsWith('0')) {
+        w = w.substring(0, w.length - 1);
+      }
+      if (w.endsWith('.')) {
+        w = w.substring(0, w.length - 1);
+      }
+      return `${w}万股`;
+    }
+    return `${n} 股`;
+  }
+
   /**
    * 当前参数下不了单的具体原因（空串 = 可以下单）。
    * 以前所有拦单都显示同一句「请填写保证金，并确认行情已就绪」，
@@ -1469,21 +1484,21 @@ export struct TradeView {
     const priceReady: boolean = this.currentPrice > 0;
     const lotBlocked: boolean = priceReady && margin > 0 && qty <= 0;
     if (shares > 0) {
-      this.buyBtnText = buyQty > 0 ? `加多 ${buyQty} 股` : (lotBlocked ? '不足1手' : '加多');
-      this.sellBtnText = sellQty > 0 ? `平多 ${sellQty} 股` : '平多';
+      this.buyBtnText = buyQty > 0 ? `加多 ${this.qtyLabel(buyQty)}` : (lotBlocked ? '不足1手' : '加多');
+      this.sellBtnText = sellQty > 0 ? `平多 ${this.qtyLabel(sellQty)}` : '平多';
     } else if (shares < 0) {
-      this.buyBtnText = buyQty > 0 ? `平空 ${buyQty} 股` : '平空';
+      this.buyBtnText = buyQty > 0 ? `平空 ${this.qtyLabel(buyQty)}` : '平空';
       if (!this.canShort()) {
         this.sellBtnText = '做空不可用';
       } else {
-        this.sellBtnText = sellQty > 0 ? `加空 ${sellQty} 股` : (lotBlocked ? '不足1手' : '加空');
+        this.sellBtnText = sellQty > 0 ? `加空 ${this.qtyLabel(sellQty)}` : (lotBlocked ? '不足1手' : '加空');
       }
     } else {
-      this.buyBtnText = buyQty > 0 ? `做多 ${buyQty} 股` : (lotBlocked ? '不足1手' : '做多');
+      this.buyBtnText = buyQty > 0 ? `做多 ${this.qtyLabel(buyQty)}` : (lotBlocked ? '不足1手' : '做多');
       if (!this.canShort()) {
         this.sellBtnText = '做空不可用';
       } else {
-        this.sellBtnText = sellQty > 0 ? `做空 ${sellQty} 股` : (lotBlocked ? '不足1手' : '做空');
+        this.sellBtnText = sellQty > 0 ? `做空 ${this.qtyLabel(sellQty)}` : (lotBlocked ? '不足1手' : '做空');
       }
     }
 
