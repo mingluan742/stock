@@ -1960,7 +1960,7 @@ export struct TradeView {
                   this.showStockPicker = false;
                   this.pickStock(row.id);
                 })
-              }, (row: HoldingRow) => row.id)
+              }, (row: HoldingRow) => `${row.id}|${row.sharesText}|${row.priceText}|${row.pnlText}|${row.up ? 1 : 0}|${this.activeStockId === row.id ? 1 : 0}`)
             }
             .width('100%')
             .padding(6)
@@ -2532,7 +2532,7 @@ export struct TradeView {
                       this.pickStock(row.id);
                     })
                   }
-                }, (row: HoldingRow) => row.id)
+                }, (row: HoldingRow) => `${row.id}|${row.sharesText}|${row.priceText}|${row.pnlText}|${row.up ? 1 : 0}|${this.activeStockId === row.id ? 1 : 0}`)
               }
               .width('100%')
               // 用 maxHeight 约束而不是写死高度：行高随系统字号放大时不会被裁切
