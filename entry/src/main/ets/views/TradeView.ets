@@ -1939,9 +1939,6 @@ export struct TradeView {
                       .fontSize(AppConfig.FS_BODY)
                       .fontWeight(this.activeStockId === row.id ? FontWeight.Bold : FontWeight.Normal)
                       .fontColor(AppConfig.COLOR_TEXT)
-                    Text(row.code)
-                      .fontSize(AppConfig.FS_CAPTION)
-                      .fontColor(AppConfig.GRAY_TERTIARY)
                   }
                   .layoutWeight(1)
                   Text(row.sharesText)
@@ -2498,12 +2495,9 @@ export struct TradeView {
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
-                        Text(row.code)
-                          .fontSize(AppConfig.FS_CAPTION)
-                          .fontColor(AppConfig.GRAY_TERTIARY)
                       }
                       .alignItems(VerticalAlign.Center)
-                      .layoutWeight(2)
+                      .layoutWeight(2.3)
 
                       Text(row.sharesText)
                         .fontSize(AppConfig.FS_CAPTION)
