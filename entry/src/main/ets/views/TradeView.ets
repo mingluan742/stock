@@ -2417,7 +2417,9 @@ export struct TradeView {
               .margin({ top: 12 })
 
               Row() {
-                TextInput({ text: this.closeQtyText, placeholder: `留空 = 全部 ${this.qtyLabel(this.closeMaxQty)}` })
+                // 不放占位文案：输入框窄，长提示会被截成「留空 = 全部…」，
+                // 默认口径已写在上一行「可平 N 股」，右侧还有「全部」快捷键
+                TextInput({ text: this.closeQtyText })
                   .type(InputType.Number)
                   .layoutWeight(1)
                   .height(36)
