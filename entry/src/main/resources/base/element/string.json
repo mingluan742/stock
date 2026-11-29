@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "module description"
+      "value": "涨跌实验室主模块"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "description"
+      "value": "涨跌实验室主入口"
     },
     {
       "name": "EntryAbility_label",
-      "value": "label"
+      "value": "涨跌实验室"
     },
     {
       "name": "internet_reason",
