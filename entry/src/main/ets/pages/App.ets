@@ -4,6 +4,7 @@ import { SaveService, SaveSnapshot } from '../core/SaveService';
 import { DifficultyService } from '../services/DifficultyService';
 import { TutorialService } from '../services/TutorialService';
 import { AchievementView } from '../views/AchievementView';
+import { HelpView } from '../views/HelpView';
 import { HistoryView } from '../views/HistoryView';
 import { HomeView } from '../views/HomeView';
 import { RateView } from '../views/RateView';
@@ -173,6 +174,9 @@ struct App {
           },
           onGoRate: () => {
             this.view = 'rate';
+          },
+          onGoHelp: () => {
+            this.view = 'help';
           }
         })
           .transition(this.pageEffect())
@@ -233,6 +237,13 @@ struct App {
           .transition(this.pageEffect())
       } else if (this.view === 'rate') {
         RateView({
+          onBack: () => {
+            this.view = 'home';
+          }
+        })
+          .transition(this.pageEffect())
+      } else if (this.view === 'help') {
+        HelpView({
           onBack: () => {
             this.view = 'home';
           }

@@ -37,6 +37,8 @@ export struct HomeView {
   onGoSettings: () => void = () => {};
   /** 汇率走势 */
   onGoRate: () => void = () => {};
+  /** 帮助页（规则对照 + 机制说明） */
+  onGoHelp: () => void = () => {};
 
   @State hasResume: boolean = false;
   @State resumeTitle: string = '';
@@ -459,6 +461,18 @@ export struct HomeView {
             })
             .onClick(() => {
               this.onGoTutorial();
+            })
+          Text('帮助 ›')
+            .fontSize(AppConfig.FS_CAPTION)
+            .fontColor(AppConfig.GRAY_TERTIARY)
+            .padding({ top: 12, bottom: 12 })
+            .stateStyles({
+              pressed: {
+                .fontColor(AppConfig.LIGHT_TEXT)
+              }
+            })
+            .onClick(() => {
+              this.onGoHelp();
             })
           Text('模型设置 ›')
             .fontSize(AppConfig.FS_CAPTION)
