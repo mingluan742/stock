@@ -1326,7 +1326,7 @@ export struct TradeView {
     }
     if (this.previewQty() <= 0) {
       const need: number = this.minMarginOneLot();
-      const head: string = `1 手 = 100 股，至少需要 ¥${this.formatMoney(need)}`;
+      const head: string = `开仓 1 手 = 100 股，至少需要 ¥${this.formatMoney(need)}`;
       const cash: number = AppContext.getTrading().cash;
       if (cash < need) {
         return `${head}，可用现金只有 ¥${this.formatMoney(cash)}`;
@@ -1344,7 +1344,10 @@ export struct TradeView {
     const qty: number = this.previewQty();
     if (shares < 0) {
       const cover: number = -shares;
-      return qty > cover ? cover : qty;
+      // 平空是降风险动作：保证金不够时，用手里的现金能买回多少就先平多少，
+      // 否则「没钱」等于连空头都平不掉，只能干等强平。
+      const usable: number = Math.max(qty, this.affordableQtyByCash());
+      return usable > cover ? cover : usable;
     }
     return qty;
   }
@@ -1405,21 +1408,32 @@ export struct TradeView {
   }
 
 
-  /** 卖出方向的数量：多头时只平多（受 T+1 限制），空头时加空，无持仓时开空 */
+  /** 现金（含手续费）能买回多少股，整手；平空时用作兜底 */
+  affordableQtyByCash(): number {
+    const cash: number = AppContext.getTrading().cash;
+    const perShare: number = this.currentPrice * (1 + this.currentFeeRate());
+    if (perShare <= 0 || cash <= 0) {
+      return 0;
+    }
+    return Math.floor(cash / perShare / 100) * 100;
+  }
+
+  /** 卖出方向的数量：多头时平掉全部可卖（T+1 限制内），空头时加空，无持仓时开空 */
   previewSellQty(): number {
     const t = AppContext.getTrading();
     const sid: string | null = this.stockId();
     const shares: number = t.shares(sid);
-    const qty: number = this.previewQty();
     if (shares > 0) {
-      const sellable: number = t.sellableShares(sid);
-      return qty > sellable ? sellable : qty;
+      // 平多不花保证金：手里有票就能卖，数量只看 T+1 之后的可卖余额。
+      // 之前这里也拿保证金折算，现金不足一手时连 19800 股的老仓都平不掉，
+      // 还会弹一句「可卖持仓为 0」，和底下的「可卖 19800 股」自相矛盾。
+      return t.sellableShares(sid);
     }
     const rules = AppContext.getMarket().rules;
     if (shares === 0 && rules !== null && !rules.shortSell) {
       return 0;
     }
-    return qty;
+    return this.previewQty();
   }
 
   /** 当前市场是否允许做空 */
