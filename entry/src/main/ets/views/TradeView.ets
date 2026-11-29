@@ -1386,7 +1386,7 @@ export struct TradeView {
    * 平仓股数。输入框留空 = 全部可平（默认行为不变）；
    * 手输按整手向下取整，超过可平数量则截到上限。
    */
-  closeQty(): number {
+  planCloseQty(): number {
     const max: number = this.maxCloseQty();
     if (max <= 0) {
       return 0;
@@ -1430,8 +1430,8 @@ export struct TradeView {
     const sid: string | null = this.stockId();
     const shares: number = t.shares(sid);
     if (shares < 0) {
-      // 平空数量由玩家在「买回股数」里定，closeQty 已按空头股数封顶
-      return this.closeQty();
+      // 平空数量由玩家在「买回股数」里定，planCloseQty 已按空头股数封顶
+      return this.planCloseQty();
     }
     return this.previewQty();
   }
@@ -1509,7 +1509,7 @@ export struct TradeView {
     if (shares > 0) {
       // 平多不花保证金：数量只由玩家在「平仓股数」里定（留空即全部可卖），
       // 与买入共用同一块面板，但绝不拿保证金去折算卖出股数。
-      return this.closeQty();
+      return this.planCloseQty();
     }
     const rules = AppContext.getMarket().rules;
     if (shares === 0 && rules !== null && !rules.shortSell) {
@@ -2409,7 +2409,7 @@ export struct TradeView {
                   .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Blank()
-                Text(`可平 ${this.formatMoney(this.closeMaxQty)} 股`)
+                Text(`可平 ${this.qtyLabel(this.closeMaxQty)}`)
                   .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.GRAY_TERTIARY)
               }
@@ -2417,7 +2417,7 @@ export struct TradeView {
               .margin({ top: 12 })
 
               Row() {
-                TextInput({ text: this.closeQtyText, placeholder: `留空 = 全部 ${this.formatMoney(this.closeMaxQty)} 股` })
+                TextInput({ text: this.closeQtyText, placeholder: `留空 = 全部 ${this.qtyLabel(this.closeMaxQty)}` })
                   .type(InputType.Number)
                   .layoutWeight(1)
                   .height(36)
