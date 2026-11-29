@@ -131,6 +131,8 @@ export struct TradeView {
   @State buyBtnText: string = '做多';
   @State sellBtnText: string = '做空';
   @State tradeTip: string = '';
+  /** 参数不成立时的常驻提示（保证金不够一手等），与点击后的 tradeTip 分开 */
+  @State lotHint: string = '';
   /** 杠杆倍数 */
   @State leverage: number = 1;
 
@@ -1287,15 +1289,51 @@ export struct TradeView {
     return rules.feeRate;
   }
 
-  /** 保证金 × 杠杆 折算成整手股数 */
+  /** 保证金 × 杠杆 折算成整手股数（手续费也占现金，算进去才不会「满仓差一点」） */
   previewQty(): number {
     const margin: number = this.parseMargin();
     if (margin <= 0 || this.currentPrice <= 0) {
       return 0;
     }
-    const notional: number = margin * this.leverage;
-    const qty: number = Math.floor(notional / this.currentPrice / 100) * 100;
+    // 每 1 股要花的自有现金 = 价格 / 杠杆 + 手续费。
+    // 只按 保证金×杠杆 折算，在保证金用满时会多算一手，
+    // 点下去又被「现金不足（含手续费）」拦回来。
+    const perShare: number = this.currentPrice / this.leverage + this.currentPrice * this.currentFeeRate();
+    const qty: number = Math.floor(margin / perShare / 100) * 100;
     return qty > 0 ? qty : 0;
+  }
+
+  /** 一手（100 股）至少要多少自有资金：股数按整手撮合，不够一手就是下不进去 */
+  minMarginOneLot(): number {
+    if (this.currentPrice <= 0) {
+      return 0;
+    }
+    return this.currentPrice * 100 * (1 / this.leverage + this.currentFeeRate());
+  }
+
+  /**
+   * 当前参数下不了单的具体原因（空串 = 可以下单）。
+   * 以前所有拦单都显示同一句「请填写保证金，并确认行情已就绪」，
+   * 玩家拿 1000 元想加一手近 3000 元的票，根本看不出问题出在哪。
+   */
+  orderBlockReason(): string {
+    if (this.currentPrice <= 0) {
+      return '行情还没就绪，稍等一下再下单';
+    }
+    const margin: number = this.parseMargin();
+    if (margin <= 0) {
+      return '请先填写投入保证金';
+    }
+    if (this.previewQty() <= 0) {
+      const need: number = this.minMarginOneLot();
+      const head: string = `1 手 = 100 股，至少需要 ¥${this.formatMoney(need)}`;
+      const cash: number = AppContext.getTrading().cash;
+      if (cash < need) {
+        return `${head}，可用现金只有 ¥${this.formatMoney(cash)}`;
+      }
+      return `${head}，当前填了 ¥${this.formatMoney(margin)}`;
+    }
+    return '';
   }
 
   /** 买入方向的数量：空头时只平空，不反手 */
@@ -1411,22 +1449,27 @@ export struct TradeView {
     const buyQty: number = this.previewBuyQty();
     const sellQty: number = this.previewSellQty();
     const shares: number = t.shares(this.stockId());
+    // 参数不成立时按钮直接说出原因，别等玩家点了才弹一句看不懂的话
+    const block: string = this.orderBlockReason();
+    this.lotHint = block;
+    const priceReady: boolean = this.currentPrice > 0;
+    const lotBlocked: boolean = priceReady && margin > 0 && qty <= 0;
     if (shares > 0) {
-      this.buyBtnText = buyQty > 0 ? `加多 ${buyQty} 股` : '加多';
+      this.buyBtnText = buyQty > 0 ? `加多 ${buyQty} 股` : (lotBlocked ? '不足1手' : '加多');
       this.sellBtnText = sellQty > 0 ? `平多 ${sellQty} 股` : '平多';
     } else if (shares < 0) {
       this.buyBtnText = buyQty > 0 ? `平空 ${buyQty} 股` : '平空';
       if (!this.canShort()) {
         this.sellBtnText = '做空不可用';
       } else {
-        this.sellBtnText = sellQty > 0 ? `加空 ${sellQty} 股` : '加空';
+        this.sellBtnText = sellQty > 0 ? `加空 ${sellQty} 股` : (lotBlocked ? '不足1手' : '加空');
       }
     } else {
-      this.buyBtnText = buyQty > 0 ? `做多 ${buyQty} 股` : '做多';
+      this.buyBtnText = buyQty > 0 ? `做多 ${buyQty} 股` : (lotBlocked ? '不足1手' : '做多');
       if (!this.canShort()) {
         this.sellBtnText = '做空不可用';
       } else {
-        this.sellBtnText = sellQty > 0 ? `做空 ${sellQty} 股` : '做空';
+        this.sellBtnText = sellQty > 0 ? `做空 ${sellQty} 股` : (lotBlocked ? '不足1手' : '做空');
       }
     }
 
@@ -1469,7 +1512,8 @@ export struct TradeView {
     }
     const qty: number = this.previewBuyQty();
     if (qty <= 0) {
-      this.tradeTip = '请填写保证金，并确认行情已就绪';
+      const why: string = this.orderBlockReason();
+      this.tradeTip = why !== '' ? why : '可买数量为 0，请调整保证金或杠杆';
       return;
     }
     // 需要融资就先问一遍：这次要借多少、利息多少，玩家点头才算借
@@ -1495,7 +1539,8 @@ export struct TradeView {
       } else if (!this.canShort()) {
         this.tradeTip = '本市场不支持做空';
       } else {
-        this.tradeTip = '请填写保证金，并确认行情已就绪';
+        const why: string = this.orderBlockReason();
+        this.tradeTip = why !== '' ? why : '可卖数量为 0，请调整保证金或杠杆';
       }
       return;
     }
@@ -2290,6 +2335,18 @@ export struct TradeView {
             }
             .width('100%')
             .margin({ top: 10 })
+
+            // 保证金不够一手时提前讲清楚：否则点「加多」只会被一句通用提示挡回来
+            if (this.lotHint !== '') {
+              Row() {
+                Text(this.lotHint)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.WARN)
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .margin({ top: 8 })
+            }
 
             // 融资额与日息必须写在按钮前面：让玩家在点下去之前就知道自己在借钱
             if (this.borrowPreviewText !== '') {
