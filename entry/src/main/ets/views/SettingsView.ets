@@ -127,7 +127,7 @@ export struct SettingsView {
             Text('API Key')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_SUB)
-            TextInput({ text: this.keyText, placeholder: '去 open.bigmodel.cn 申请，形如 sk-...' })
+            TextInput({ text: this.keyText, placeholder: '去 bigmodel.cn 创建，形如 abcd1234.efgh5678' })
               .type(InputType.Password)
               .fontSize(AppConfig.FS_BODY)
               .height(42)
