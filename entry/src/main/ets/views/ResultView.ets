@@ -5,6 +5,7 @@ import { KLine } from '../models/KLine';
 import { RoundRecord } from '../models/Record';
 import { TradeRecord } from '../models/TradeRecord';
 import { AiService, ReviewInput } from '../services/AiService';
+import { LocalReview } from '../services/LocalReview';
 
 /** 复盘页流水展示项（把数值格式化成文本，避免模板里做运算） */
 interface FlowItem {
@@ -62,6 +63,8 @@ export struct ResultView {
   @State newItems: AchievementItem[] = [];
   // AI 复盘
   @State aiText: string = '';
+  /** true 表示这段文字来自离线规则，用于在卡片上标出来源 */
+  @State aiLocal: boolean = false;
   @State aiLoading: boolean = false;
   @State aiError: string = '';
   @State hasKey: boolean = false;
@@ -234,38 +237,60 @@ export struct ResultView {
     return out;
   }
 
-  /** 请求 AI 复盘点评 */
+  /** 组装修盘输入：模型与离线规则共用一份，保证两条路径看的是同一组数字 */
+  buildReviewInput(): ReviewInput {
+    const t = AppContext.getTrading();
+    return {
+      scenarioName: this.scenarioName,
+      era: this.eraText,
+      mode: this.mode,
+      returnPct: this.retValue,
+      benchPct: this.benchValue,
+      maxDrawdown: t.maxDrawdown,
+      tradeCount: t.tradeCount,
+      winRate: t.winRate,
+      feeTotal: t.feeTotal,
+      maxLeverage: t.maxLeverageUsed,
+      debt: t.debt,
+      bankrupt: this.isBankrupt,
+      flowText: this.buildFlowText()
+    };
+  }
+
+  /** 用离线规则生成点评，并从战绩记录里留一份 */
+  applyLocalReview(input: ReviewInput, warn: string): void {
+    const text: string = LocalReview.build(input);
+    this.aiText = text;
+    this.aiLocal = true;
+    this.aiError = warn;
+    // 战绩里也要留下这段点评，否则退出结算页就再也看不到了
+    this.syncRecordAi(text);
+  }
+
+  /**
+   * 请求复盘点评。
+   *
+   * 三条路径：
+   * 1. 没配 Key → 直接走离线规则，不报错（这是默认能用的那条）；
+   * 2. 配了 Key 且请求成功 → 用模型文本；
+   * 3. 配了 Key 但请求失败 → 退回离线规则，并把失败原因显示出来，不留白。
+   */
   async requestAi(): Promise<void> {
+    const input: ReviewInput = this.buildReviewInput();
     if (!AiService.hasKey) {
-      this.aiError = '还没有配置 API Key，去主界面「模型设置」填一个';
+      this.applyLocalReview(input, '');
       return;
     }
     this.aiLoading = true;
     this.aiError = '';
     try {
-      const t = AppContext.getTrading();
-      const input: ReviewInput = {
-        scenarioName: this.scenarioName,
-        era: this.eraText,
-        mode: this.mode,
-        returnPct: this.retValue,
-        benchPct: this.benchValue,
-        maxDrawdown: t.maxDrawdown,
-        tradeCount: t.tradeCount,
-        winRate: t.winRate,
-        feeTotal: t.feeTotal,
-        maxLeverage: t.maxLeverageUsed,
-        debt: t.debt,
-        bankrupt: this.isBankrupt,
-        flowText: this.buildFlowText()
-      };
       const text: string = await AiService.review(input);
       this.aiText = text;
-      // 战绩里也要留下这段点评，否则退出结算页就再也看不到了
+      this.aiLocal = false;
       this.syncRecordAi(text);
     } catch (err) {
       const e = err as Error;
-      this.aiError = `AI 点评失败：${e.message}`;
+      this.applyLocalReview(input, `模型调用失败（${e.message}），已改用离线点评`);
     }
     this.aiLoading = false;
   }
@@ -593,14 +618,20 @@ export struct ResultView {
               .width('100%')
               .margin({ top: 10 })
             } else if (this.aiText !== '') {
+              if (this.aiLocal) {
+                Text('离线规则点评 · 未调用模型')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.COLOR_SUB)
+                  .margin({ top: 8 })
+              }
               Text(this.aiText)
                 .fontSize(AppConfig.FS_BODY)
                 .fontColor(AppConfig.GRAY_TERTIARY)
                 .lineHeight(20)
                 .width('100%')
-                .margin({ top: 8 })
+                .margin({ top: 6 })
             } else {
-              Text('把收益、回撤、胜率和每笔流水交给模型，生成一段只针对这一局的点评。')
+              Text('按本局的收益、回撤、胜率和流水生成一段点评。未配置 Key 时用离线规则计算，配置后改由模型来写。')
                 .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.GRAY_SECONDARY)
                 .lineHeight(18)
@@ -617,17 +648,22 @@ export struct ResultView {
                     this.requestAi();
                   })
               } else {
-                Row({ space: 10 }) {
-                  Button('去设置 API Key')
-                    .height(36)
-                    .fontSize(AppConfig.FS_BODY)
-                    .backgroundColor(AppConfig.BTN_NEUTRAL)
-                    .fontColor(AppConfig.LIGHT_ACCENT)
-                    .onClick(() => {
-                      this.onGoSettings();
-                    })
-                }
-                .margin({ top: 10 })
+                Button('生成离线点评')
+                  .height(36)
+                  .fontSize(AppConfig.FS_BODY)
+                  .margin({ top: 10 })
+                  .backgroundColor(AppConfig.BTN_NEUTRAL)
+                  .fontColor(AppConfig.LIGHT_ACCENT)
+                  .onClick(() => {
+                    this.requestAi();
+                  })
+                Text('配置 API Key 后改由模型生成 ›')
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.COLOR_SUB)
+                  .padding({ top: 8, bottom: 2 })
+                  .onClick(() => {
+                    this.onGoSettings();
+                  })
               }
             }
 

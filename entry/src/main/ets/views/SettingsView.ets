@@ -27,7 +27,7 @@ export struct SettingsView {
     AiService.save(AiService.DEFAULT_URL, AiService.DEFAULT_MODEL, this.keyText);
     this.tipOk = true;
     if (this.keyText.trim() === '') {
-      this.tip = '已保存，但未填 Key，AI 功能会使用本地文案';
+      this.tip = '已保存，但未填 Key，复盘页将使用离线规则点评';
     } else {
       this.tip = '已保存，去结算页试试 AI 复盘';
     }
@@ -193,7 +193,7 @@ export struct SettingsView {
             Text('说明')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_TEXT)
-            Text('· Key 只保存在本机，不会上传到任何第三方服务器\n· 未填 Key 时，复盘页仍会显示本地生成的点评\n· 请求失败会自动退回本地文案，不影响使用\n· 模型固定为智谱 GLM-4-Flash（免费），不需要另外配置地址')
+            Text('· Key 只保存在本机，不会上传到任何第三方服务器\n· 未填 Key 时，复盘页用离线规则生成点评（不联网）\n· 模型请求失败会自动退回离线规则，不会留白\n· 模型固定为智谱 GLM-4-Flash（免费档），不需要另外配置地址')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.GRAY_TERTIARY)
               .lineHeight(19)

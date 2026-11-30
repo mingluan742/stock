@@ -56,7 +56,7 @@ export interface ReviewInput {
  * 大模型服务：兼容 OpenAI 的 /chat/completions 协议
  * - 默认智谱 GLM-4-Flash（目前免费），也可改成任意兼容接口
  * - Key 只存本机，代码中不内置任何密钥
- * - 无 Key 或请求失败时抛错，由调用方退回本地文案
+ * - 无 Key 或请求失败时抛错，由调用方退回 LocalReview 的离线规则点评
  */
 export class AiService {
   static readonly URL_KEY: string = 'ai_base_url';
