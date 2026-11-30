@@ -103,7 +103,7 @@ entry/src/main/ets/
 
 | 服务 | 模型 | 说明 |
 |---|---|---|
-| 智谱 GLM-4-Flash | `glm-4-flash` | 免费，国内直连，注册即可用 |
+| 智谱 GLM-4.7-Flash | `glm-4.7-flash` | 免费，国内直连，注册即可用（旧的 `glm-4-flash` 已下线，勿再用） |
 | 本地 Ollama | `qwen2.5:3b` | 完全免费，免 Key，需电脑常开且与手机同一局域网 |
 
 Key 只保存在本机（PersistentStorage），代码中不内置任何密钥。**未填 Key 时结算页用离线规则点评**（`services/LocalReview.ets`，纯本地计算、不联网、不冒充模型输出，界面标注「离线规则点评 · 未调用模型」）。本地 / 局域网服务（`localhost`、`127.0.0.1`、`192.168.x.x`）不需要 Key，接入后同样走模型路径。
