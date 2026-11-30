@@ -122,7 +122,7 @@ Key 只保存在本机（PersistentStorage），代码中不内置任何密钥�
 | 项目 | 内容 |
 |---|---|
 | 应用名 / 包名 | 涨跌实验室（StockLab） / `com.zhuang.stocklab` |
-| 工程版本 | v4.9.3（versionCode 4009003） |
+| 工程版本 | v4.9.4（versionCode 4009004） |
 | Git 仓库 | https://github.com/mingluan742/stock |
 | 分支 | `main` |
 | 最终 commit（完整哈希） | `__FINAL_COMMIT__` |
@@ -232,4 +232,5 @@ hvigorw --mode module -p module=entry@default -p product=default assembleHap
 | v4.9 | 平仓支持部分卖出：面板新增「平仓股数」，留空即全部，提供 1/4、1/3、1/2、全部快捷键 |
 | v4.9.1 | 修复编译失败：`closeQty` 字段与方法重名（`Duplicate identifier`），方法改名 `planCloseQty()` |
 | v4.9.2 | `app.json5` 版本号 4.2.0 → `4.9.2`（4009002）与报告对齐；去掉平仓输入框被截断的长占位文案 |
-| v4.9.3 | 修复困难档从不预警：预警线与强平线都按「初始本金 × 比例」换算金额，`warnRatio 0.30 < liquidateRatio 0.40` 使预警线（6 万）落在强平线（8 万）之下，预警分支永远走不到（v4.3 的 0.35 → 0.30 方向改反了）。改为 `warnRatio 0.50`，困难档本金 20 万对应 10 万预警、8 万强平；桌面应用名同步修正为「涨跌实验室」（`app_name` 与 `EntryAbility_label`） |
+| v4.9.3 | 困难档 `warnRatio` 0.30 → 0.50，桌面应用名修正为「涨跌实验室」（`app_name` 与 `EntryAbility_label`）。后经核查：`warnRatio` 未接入任何判定，此次调参不改变行为，见 v4.9.4 |
+| v4.9.4 | 追缴保证金缓冲 1.15 → 1.30、补仓目标 1.35：困难档 `tickMs` 490、强平线 8 万，原先只有 1.2 万缓冲，一根阴线就能从触发点砸到强平线；`warnRatio` 确认为遗留字段并回填注释 |

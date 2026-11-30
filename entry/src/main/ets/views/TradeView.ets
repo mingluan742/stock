@@ -18,14 +18,18 @@ import { DifficultyService } from '../services/DifficultyService';
 const LEVERAGE_TICKS: number[] = [1, 10, 20, 30, 40, 50];
 
 /**
- * 追缴保证金触发倍数：净资产跌到「强平线 × 1.15」就提醒。
- * 1.1 太窄 —— 行情跳空时会直接越过触发点砸到强平线，
- * 玩家连弹窗都看不到就被平了。1.15 留出约 15% 的缓冲。
+ * 追缴保证金触发倍数：净资产跌到「强平线 × 1.30」就提醒。
+ * 原值 1.15 在困难档太窄：困难档 tickMs 仅 490 毫秒/天、强平线 40%（本金 8 万），
+ * 15% 的缓冲只有 1.2 万，一根大阴线就能从触发点直接砸到强平线，弹窗形同虚设。
+ * 1.30 把缓冲拉到 2.4 万，留出真正能操作的补仓时间。
  */
-const MARGIN_CALL_RATIO: number = 1.15;
+const MARGIN_CALL_RATIO: number = 1.30;
 
-/** 补仓目标同样的倍数：补到 1.15 倍线，避免刚补完下一 tick 又触发 */
-const MARGIN_CALL_TARGET: number = 1.15;
+/**
+ * 补仓目标倍数：补到「强平线 × 1.35」，比触发线高 5%。
+ * 若与触发线同为 1.30，补完净资产恰好等于判定阈值，下一 tick 会立刻二次弹窗。
+ */
+const MARGIN_CALL_TARGET: number = 1.35;
 
 /** 平仓比例快捷键：f 为占可平股数的比例，1 即全部 */
 interface CloseTick {
@@ -819,7 +823,7 @@ export struct TradeView {
       this.showTip('净资产归零，已爆仓（负债已核销）');
       SaveService.clear();
     }
-    // 追缴保证金提醒：净资产跌破「强平线 × 1.15」就暂停并问要不要补。
+    // 追缴保证金提醒：净资产跌破「强平线 × 1.30」就暂停并问要不要补。
     // 用 <= 而不是区间判断 —— 一根 K 线可能直接从 1.2 倍砸到强平线以下，
     // 区间判断会让玩家连提示都看不到就被强平。
     const callLine: number = liquidateLine * MARGIN_CALL_RATIO;
@@ -1177,7 +1181,7 @@ export struct TradeView {
   /**
    * 打开追缴提醒：暂停行情并算好需要补多少。
    *
-   * 补仓金额 = 「强平线 × 1.15」- 当前净资产。
+   * 补仓金额 = 「强平线 × 1.35」- 当前净资产。
    * 先拿可用余额去补；余额不够就把差额写进 shortage，按钮改成置灰并提示，
    * 但仍然让玩家看到「还差多少」—— 比直接不弹窗更透明。
    */

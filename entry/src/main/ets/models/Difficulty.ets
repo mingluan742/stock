@@ -104,12 +104,10 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     loanAllowed: false,
     maxLoanMultiple: 0,
     maxDebtMultiple: 5,
-    // 两条线都以「初始本金 × 比例」换算成金额，净资产从高往低跌，先碰到金额大的那条，
-    // 所以必须 warnRatio > liquidateRatio，否则预警分支永远走不到。
-    // 预警线 50%（本金 10 万）→ 强平线 40%（本金 8 万）：中间留 10 个百分点补仓窗口。
-    // （早期版本写成 warn 0.35、后来又改成 0.3，两个值都低于 0.4 的强平线，
-    //   等于把预警设在了强平之后——困难档实际上从来没有预警过，见报告 3.3 问题 P2。）
-    warnRatio: 0.5,
+    // warnRatio 是早期「净值 < 本金 × 比例」预警方案的遗留字段，目前只参与展示，
+    // **不参与判定**：真正的追缴触发点是「强平线 × MARGIN_CALL_RATIO」（见 TradeView）。
+    // 保留它只为三档参数表结构统一，调它不会改变任何一次弹窗。
+    warnRatio: 0.3,
     liquidateRatio: 0.4,
     annualRate: 0.15
   }

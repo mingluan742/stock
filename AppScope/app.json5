@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.zhuang.stocklab",
     "vendor": "zhuang",
-    "versionCode": 4009003,
-    "versionName": "4.9.3",
+    "versionCode": 4009004,
+    "versionName": "4.9.4",
     "buildVersion": "1",
     "icon": "$media:layered_image",
     "label": "$string:app_name"
