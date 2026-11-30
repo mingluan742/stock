@@ -4,7 +4,7 @@ import { AiService } from '../services/AiService';
 /**
  * 模型设置（明亮主题）。
  *
- * 只接智谱 GLM-4-Flash：地址与模型名都由 AiService 固定，页面不再暴露，
+ * 只接智谱 GLM-4.7-Flash：地址与模型名都由 AiService 固定，页面不再暴露，
  * 用户唯一需要填的是自己的 API Key。这样少两个容易填错的输入框，
  * 也避免有人把 Key 贴到别家的地址上导致 401 排查不出来的情况。
  */
@@ -109,7 +109,7 @@ export struct SettingsView {
             Text('当前模型')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_SUB)
-            Text('GLM-4-Flash')
+            Text('GLM-4.7-Flash')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_ACCENT)
               .backgroundColor(AppConfig.LIGHT_GOLD_BG)
@@ -193,7 +193,7 @@ export struct SettingsView {
             Text('说明')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_TEXT)
-            Text('· Key 只保存在本机，不会上传到任何第三方服务器\n· 未填 Key 时，复盘页用离线规则生成点评（不联网）\n· 模型请求失败会自动退回离线规则，不会留白\n· 模型固定为智谱 GLM-4-Flash（免费档），不需要另外配置地址')
+            Text('· Key 只保存在本机，不会上传到任何第三方服务器\n· 未填 Key 时，复盘页用离线规则生成点评（不联网）\n· 模型请求失败会自动退回离线规则，不会留白\n· 模型固定为智谱 GLM-4.7-Flash（免费档），不需要另外配置地址')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.GRAY_TERTIARY)
               .lineHeight(19)

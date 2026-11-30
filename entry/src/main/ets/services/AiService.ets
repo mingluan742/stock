@@ -64,7 +64,7 @@ export class AiService {
   static readonly KEY_KEY: string = 'ai_api_key';
 
   static readonly DEFAULT_URL: string = 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
-  static readonly DEFAULT_MODEL: string = 'glm-4-flash';
+  static readonly DEFAULT_MODEL: string = 'glm-4.7-flash';
 
   private static read(k: string, def: string): string {
     try {
