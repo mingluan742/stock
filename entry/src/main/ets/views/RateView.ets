@@ -763,6 +763,19 @@ export struct RateView {
     this.load();
   }
 
+  /**
+   * 关闭日期弹层（点「取消」）。
+   * 打开弹层时主动暂停了行情，取消就必须恢复；
+   * 否则玩家选完日期点取消，行情会莫名其妙停在暂停态。
+   */
+  closePicker(): void {
+    this.pickerOpen = false;
+    if (this.resumeAfterPicker) {
+      this.resumeAfterPicker = false;
+      this.startPlay();
+    }
+  }
+
   /** 绘制已播出的那一段曲线 */
   drawChart(): void {
     const c = this.ctx;
@@ -1710,8 +1723,7 @@ export struct RateView {
                 .fontColor(AppConfig.COLOR_SUB)
                 .padding(8)
                 .onClick(() => {
-                  this.pickerOpen = false;
-                  this.resumeAfterPicker = false;
+                  this.closePicker();
                 })
               Blank()
               Text(this.pickerIsStart ? '选择开始日期' : '选择结束日期')

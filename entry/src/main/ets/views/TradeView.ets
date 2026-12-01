@@ -982,6 +982,11 @@ export struct TradeView {
     if (this.bankrupt || this.liquidated || this.finished || t.isClosed()) {
       return;
     }
+    // 没有仓位就没有「补保证金」的意义：强平后净值偏低是结果，
+    // 不是风险；这里再弹窗只会让玩家以为还有仓位没处理
+    if (!this.hasAnyPosition()) {
+      return;
+    }
     const net: number = t.netAsset(price);
     const callLine: number = liquidateLine * MARGIN_CALL_RATIO;
     if (net > callLine) {
@@ -1170,8 +1175,22 @@ export struct TradeView {
     }
     const net: number = t.netAsset(this.currentPrice);
     this.netText = `${net < 0 ? '-' : ''}${this.formatMoney(Math.abs(net))}`;
-    // 追缴线是「强平线 × 追缴倍数」，与 onTick 的判定同源，避免两处口径不一致
-    this.nearCall = net > 0 && net <= t.liquidateLine * MARGIN_CALL_RATIO;
+    /*
+     * 强平过一次后，只要重新建仓，风控闸门必须重新上膛。
+     * liquidated 只在开新局 / 重播时复位，不处理这里的话：
+     * 强平后继续交易既不会再触发强平，也不会再追缴，
+     * 等于「死过一次就免疫风控」，只剩净资产 ≤ 0 的爆仓兜底。
+     */
+    if (this.liquidated && this.hasAnyPosition()) {
+      this.liquidated = false;
+      this.warned = false;
+      this.marginCallShown = false;
+      this.marginCallArmed = true;
+    }
+    // 追缴线是「强平线 × 追缴倍数」，与 onTick 的判定同源；
+    // 只有还持有仓位时才提示——仓位已经清空，补钱也无仓可救
+    this.nearCall = this.hasAnyPosition()
+      && net > 0 && net <= t.liquidateLine * MARGIN_CALL_RATIO;
     this.debtText = this.formatMoney(t.debt);
     this.feeText = this.formatMoney(t.feeTotal);
     this.loanAvailText = this.formatMoney(t.loanAvailable);
@@ -1202,6 +1221,25 @@ export struct TradeView {
   /** 多标的辅助：当前股票 id（单标的模式返回 null） */
   stockId(): string | null {
     return this.stockTabs.length > 0 ? this.activeStockId : null;
+  }
+
+  /**
+   * 当前是否还持有任意仓位（多标的逐个查）。
+   *
+   * 追缴/强平只对「有仓位可救」的局面有意义；强平后仓位清零，
+   * 不能因为净值还低就继续弹「保证金不足」。
+   */
+  hasAnyPosition(): boolean {
+    const t = AppContext.getTrading();
+    if (this.stockTabs.length === 0) {
+      return t.shares(null) !== 0;
+    }
+    for (const st of this.stockTabs) {
+      if (t.shares(st.id) !== 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** 行情推进后刷新所有股票的估值价（多标的） */
@@ -2198,7 +2236,7 @@ export struct TradeView {
             Text(this.netText)
               .fontSize(AppConfig.FS_DISPLAY)
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.warned ? AppConfig.WARN : AppConfig.COLOR_TEXT)
+              .fontColor((this.liquidated || this.nearCall) ? AppConfig.WARN : AppConfig.COLOR_TEXT)
               .margin({ top: 4 })
             if (!this.bankrupt && (this.liquidated || this.nearCall)) {
               Row() {
@@ -3150,7 +3188,7 @@ export struct TradeView {
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.netText)
                   .fontSize(AppConfig.FS_BODY)
-                  .fontColor(this.warned ? AppConfig.WARN : AppConfig.COLOR_TEXT)
+                  .fontColor((this.liquidated || this.nearCall) ? AppConfig.WARN : AppConfig.COLOR_TEXT)
                   .margin({ top: 3 })
               }
               .alignItems(HorizontalAlign.End)
