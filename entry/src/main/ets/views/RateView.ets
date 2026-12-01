@@ -120,6 +120,8 @@ export struct RateView {
   private timer: number = -1;
   /** 打开日期弹层前是否在播：取消时不动，确认后数据回来再接着播 */
   private resumeAfterPicker: boolean = false;
+  /** 上一次真正推进的时间戳：给 tick 做时间节流，防定时器补发连跳 */
+  private lastTickAt: number = 0;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
 
@@ -293,6 +295,16 @@ export struct RateView {
       this.pausePlay();
       return;
     }
+    /*
+     * 时间节流：setInterval 在切后台 / 主线程长任务 / 省电降频之后会被
+     * 合并补发，一次回调连跑 N 次就等于跳过 N 天，视觉上是「忽然跳到区间末尾」。
+     * 一个 tick 至少间隔 0.8 个周期，多出来的补发直接丢弃。
+     */
+    const now: number = Date.now();
+    if (this.lastTickAt > 0 && now - this.lastTickAt < AppConfig.FX_TICK_MS * 0.8) {
+      return;
+    }
+    this.lastTickAt = now;
     if (this.playIndex >= this.points.length - 1) {
       this.pausePlay();
       this.tradeTip = '区间已回放完毕，可点「重播」再看一遍';
