@@ -19,6 +19,19 @@ export interface AccountSnapshot {
   cash: number;
   shares: number;
   cost: number;
+  /**
+   * 单标的模式「当日买入股数」（T+1 冻结用）。
+   * 旧存档没有这个字段，按 0 恢复。
+   */
+  todayBought?: number;
+  /**
+   * 最近一个已计息的交易日。
+   *
+   * 必须随存档一起存：恢复后若把它清空，下一次 newDay() 会认为
+   * 「日期前进了」，既重复计一次利息，又把 todayBought 清零 ——
+   * 存档等于帮玩家解了 T+1 的冻。
+   */
+  lastDate?: string;
   loanPrincipal: number;
   leveragePrincipal: number;
   loanInterest: number;
@@ -214,6 +227,12 @@ export class TradingService {
 
   /** 借入资金（计入债务，现金立即到账） */
   borrow(amount: number): Result<Account> {
+    // 局终闸门必须排在最前：否则剧本播完后还能借一笔现金，
+    // 净资产凭空多出一笔「不用还的」钱（借了就有现金、债务却进了已定格的对局）
+    const closedMsg: string | null = this.guardClosed();
+    if (closedMsg !== null) {
+      return Result.fail<Account>(closedMsg);
+    }
     if (amount <= 0) {
       return Result.fail<Account>('借款金额必须大于 0');
     }
@@ -268,6 +287,11 @@ export class TradingService {
    * 返回成功后可用 lastRepayAmount 读取实际扣款额（可能小于输入值）
    */
   repay(amount: number): Result<Account> {
+    // 与借入、买入一致：局终之后资金面不能再动
+    const closedMsg: string | null = this.guardClosed();
+    if (closedMsg !== null) {
+      return Result.fail<Account>(closedMsg);
+    }
     if (amount <= 0) {
       return Result.fail<Account>('还款金额必须大于 0');
     }
@@ -334,9 +358,6 @@ export class TradingService {
       // 自有资金只出保证金，缺口由系统替你融资，计入负债、按年化利率每日计息，
       // 可随时在贷款面板提前还款；平仓所得优先抵扣这笔负债。
       const lev: number = Math.min(leverage, this.diff.maxLeverage);
-      if (lev > this.maxLeverageValue) {
-        this.maxLeverageValue = lev;
-      }
       // 与下单确认弹窗共用同一公式，避免「弹窗说借 90 万、实际记 90.3 万」
       const borrowAmt: number = this.plannedBorrow(price, qty, leverage);
       const margin: number = amount - borrowAmt;
@@ -348,6 +369,12 @@ export class TradingService {
       // 还款时又会出现「还了钱却还是不给融资」的错位
       if (this.leveragePrincipal + borrowAmt > this.initCash * this.diff.maxDebtMultiple) {
         return Result.fail<Account>('融资金额超出总债务上限');
+      }
+      // 上面三道校验全过之后才记「用过的最高杠杆」。
+      // 之前先记账再校验，一笔被拒的融资单也会留下记录，
+      // 成就「用过 XX 倍杠杆」与结算页的最高杠杆会双双虚高。
+      if (lev > this.maxLeverageValue) {
+        this.maxLeverageValue = lev;
       }
       this.account.cash += borrowAmt;
       this.leveragePrincipal += borrowAmt;
@@ -384,7 +411,8 @@ export class TradingService {
       qty: qty,
       fee: fee,
       amount: amount,
-      realized: realized
+      realized: realized,
+      stockId: stockId === null ? '' : stockId
     });
     this.syncSingle();
     return Result.success(this.account);
@@ -455,7 +483,8 @@ export class TradingService {
       qty: qty,
       fee: fee,
       amount: amount,
-      realized: realized
+      realized: realized,
+      stockId: stockId === null ? '' : stockId
     });
     this.syncSingle();
     return Result.success(this.account);
@@ -591,22 +620,37 @@ export class TradingService {
     return this.totalBorrowedValue;
   }
 
-  /** 胜率：盈利的卖出笔数 / 总卖出笔数 */
+  /**
+   * 胜率：盈利的平仓笔数 / 平仓笔数。
+   *
+   * 不能按 `side === '卖'` 统计 —— 平空（买回）也是平仓，
+   * 只数卖单会把做空那一半的盈亏整段漏掉，纯做空的局胜率恒为 0。
+   * 开仓笔的 realized 恒为 0，只有平仓笔（含强平）才有值，
+   * 所以按 realized 区分「这一笔是否结转了盈亏」最稳。
+   */
   get winRate(): number {
-    let sells: number = 0;
-    let wins: number = 0;
-    for (const r of this.records) {
-      if (r.side === '卖') {
-        sells += 1;
-        if (r.realized > 0) {
-          wins += 1;
-        }
-      }
-    }
-    if (sells === 0) {
+    const closes: number = this.closedCount;
+    if (closes === 0) {
       return 0;
     }
-    return wins / sells;
+    let wins: number = 0;
+    for (const r of this.records) {
+      if (r.realized > 0) {
+        wins += 1;
+      }
+    }
+    return wins / closes;
+  }
+
+  /** 平仓笔数（含平多、平空与强平），胜率的分母 */
+  get closedCount(): number {
+    let n: number = 0;
+    for (const r of this.records) {
+      if (r.realized !== 0) {
+        n += 1;
+      }
+    }
+    return n;
   }
 
   /** 实时更新净值峰值与最大回撤（每个交易日调用） */
@@ -803,7 +847,8 @@ export class TradingService {
         qty: qty,
         fee: fee,
         amount: amount,
-        realized: (price - longAvg) * qty
+        realized: (price - longAvg) * qty,
+        stockId: stockId === null ? '' : stockId
       });
     } else {
       const qty: number = -p.shares;
@@ -819,7 +864,8 @@ export class TradingService {
         qty: qty,
         fee: fee,
         amount: amount,
-        realized: (shortAvg - price) * qty
+        realized: (shortAvg - price) * qty,
+        stockId: stockId === null ? '' : stockId
       });
     }
     p.shares = 0;
@@ -875,10 +921,15 @@ export class TradingService {
 
   /** 导出账户快照（持久化用） */
   snapshot(): AccountSnapshot {
+    const main: Position = this.pos(null);
     const snap: AccountSnapshot = {
       cash: this.account.cash,
-      shares: this.pos(null).shares,
-      cost: this.pos(null).cost,
+      shares: main.shares,
+      cost: main.cost,
+      // todayBought / lastDate 必须一起存：存档恢复后若把它们清掉，
+      // 下一次 newDay() 会当成「换了新的一天」，把 T+1 冻结直接解掉
+      todayBought: this.positions === null ? this.todayBought : 0,
+      lastDate: this.lastDate,
       loanPrincipal: this.loanPrincipal,
       leveragePrincipal: this.leveragePrincipal,
       loanInterest: this.loanInterest,
@@ -892,7 +943,7 @@ export class TradingService {
       const map: Record<string, Position> = {};
       for (const id of this.positions.keys()) {
         const p: Position = this.positions.get(id) as Position;
-        map[id] = { shares: p.shares, cost: p.cost, todayBought: 0 };
+        map[id] = { shares: p.shares, cost: p.cost, todayBought: p.todayBought };
       }
       snap.positions = map;
     }
@@ -913,18 +964,22 @@ export class TradingService {
     // 注资总额必须跟着存档走：读档后 saveRecord 还要用它算收益率基数，
     // 否则重开 App 继续玩会让「已追加的保证金」凭空消失、收益率被虚高。
     this.injectedTotalValue = s.injected === undefined ? 0 : s.injected;
+    // T+1 冻结与最近交易日一起恢复（旧存档缺字段时按「无冻结」处理）
+    this.todayBought = s.todayBought === undefined ? 0 : s.todayBought;
     if (s.positions !== undefined) {
       const ids: string[] = Object.keys(s.positions);
       this.positions = new Map<string, Position>();
       for (const id of ids) {
         const p = s.positions[id];
-        this.positions.set(id, { shares: p.shares, cost: p.cost, todayBought: 0 });
+        // 旧存档的仓位上没有 todayBought，读到 undefined 时按 0 处理
+        const tb: number = p.todayBought > 0 ? p.todayBought : 0;
+        this.positions.set(id, { shares: p.shares, cost: p.cost, todayBought: tb });
       }
     } else {
       // 单标的旧存档：恢复到主仓位
-      this.singlePos = { shares: s.shares, cost: s.cost, todayBought: 0 };
+      this.singlePos = { shares: s.shares, cost: s.cost, todayBought: this.todayBought };
       this.syncSingle();
     }
-    this.lastDate = '';
+    this.lastDate = s.lastDate === undefined ? '' : s.lastDate;
   }
 }

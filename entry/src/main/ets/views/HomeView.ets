@@ -108,13 +108,28 @@ export struct HomeView {
   /** 读取存档摘要（主界面每次重新显示都会刷新） */
   loadResumeInfo(): void {
     const snap: SaveSnapshot | null = SaveService.load();
-    if (snap === null || snap.cursor >= snap.totalDays - 1) {
+    if (snap === null) {
+      this.hasResume = false;
+      return;
+    }
+    /*
+     * 「存档是否还能继续」不能只用 cursor 判断。
+     *
+     * 随机盘是活市场（无限延续）：它永远停在最后一根 K 线上，
+     * cursor === totalDays - 1 是常态而不是「已打完」。
+     * 套用历史剧本的判定，随机盘的存档会永远被当成已结束，
+     * 「继续上一局」再也不出现 —— 存档写了却点不到。
+     * 随机盘只要存档还在（结束时 SaveService.clear 会清掉）就该显示。
+     */
+    if (snap.mode !== 'random' && snap.cursor >= snap.totalDays - 1) {
       this.hasResume = false;
       return;
     }
     this.hasResume = true;
     this.resumeTitle = snap.scenarioName;
-    this.resumeInfo = `第 ${snap.cursor + 1} / ${snap.totalDays} 交易日`;
+    this.resumeInfo = snap.mode === 'random'
+      ? `第 ${snap.cursor + 1} 个交易日 · 无限延续`
+      : `第 ${snap.cursor + 1} / ${snap.totalDays} 交易日`;
   }
 
   goHistory(): void {

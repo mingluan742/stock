@@ -25,8 +25,11 @@ export struct PriceChart {
   @Prop prices: number[];
   /** 当前涨跌方向，决定折线配色 */
   @Prop up: boolean = true;
-  /** 模式：0 = 分时线，1 = K线 */
-  @Prop chartMode: number = 0;
+  /**
+   * 模式：0 = 分时线，1 = K线。
+   * 挂 @Watch 的原因见 onChartModeChange()。
+   */
+  @Prop @Watch('onChartModeChange') chartMode: number = 0;
   /** 顶部进度文字 */
   @Prop progressText: string = '';
   /** 顶部年代文字（可为空） */
@@ -50,8 +53,23 @@ export struct PriceChart {
     return v - Math.floor(v);
   }
 
-  /** 外部数据更新后由父组件调用重绘 */
+  /**
+   * 外部数据更新后由父组件调用重绘。
+   * （价格序列是父组件 push 进同一个数组的，引用没变，@Watch 收不到，只能显式调。）
+   */
   redraw(): void {
+    this.drawChart();
+  }
+
+  /**
+   * 切换 K线 / 分时后重绘。
+   *
+   * 不能让父组件写完 chartMode 就地调 redraw()：@Prop 的赋值不会同步落到
+   * 子组件实例，那一刻这里读到的还是旧值。行情在跑时看不太出来（下一根
+   * K 线会自动重画），但一暂停就暴露了 —— 点「K线」毫无反应。
+   * @Watch 在属性真正更新之后才触发，读到的一定是新值。
+   */
+  onChartModeChange(): void {
     this.drawChart();
   }
 

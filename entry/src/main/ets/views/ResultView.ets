@@ -3,6 +3,7 @@ import { AppContext } from '../core/AppContext';
 import { AchievementItem } from '../models/Achievement';
 import { KLine } from '../models/KLine';
 import { RoundRecord } from '../models/Record';
+import { StockSpec } from '../models/Scenario';
 import { TradeRecord } from '../models/TradeRecord';
 import { AiService, ReviewInput } from '../services/AiService';
 import { LocalReview } from '../services/LocalReview';
@@ -32,11 +33,14 @@ export struct ResultView {
   /** 进入模式：history / random */
   @Prop mode: string = 'history';
   @Prop scenarioId: string = AppConfig.DEFAULT_SCENARIO;
-  /**
-   * 本局难度序号。收益率、初始本金必须按**本局实际本金**计算，
-   * 否则硬核档（20 万本金赚 4 万）会被算成 4% 而不是 20%。
+  /*
+   * 本页不再接收 difficulty 入参。
+   *
+   * 收益率基数取 trading.initCash（本局按起点价算出来的真实本金），
+   * 与难度档无关；而之前为了「保证基数一致」在这里回调
+   * trading.setDifficulty()，副作用是把全局难度和持久化一起改了 ——
+   * 结算页不该有这种写权限，入参也就没有存在的必要了。
    */
-  @Prop difficulty: number = AppConfig.DEFAULT_DIFFICULTY;
   /** 返回上一级 */
   onBack: () => void = () => {};
   /** 重播本局 */
@@ -76,6 +80,8 @@ export struct ResultView {
   private prices: number[] = [];
   private dateIndex: Map<string, number> = new Map<string, number>();
   private records: TradeRecord[] = [];
+  /** 曲线上打点用的是哪只股票（多标的复盘只标这一只的成交） */
+  private chartStockId: string = '';
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
 
@@ -87,15 +93,24 @@ export struct ResultView {
   loadData(): void {
     const market = AppContext.getMarket();
     const trading = AppContext.getTrading();
-    // 结算前把难度同步一次：从存档恢复的场景下 App 页的 difficulty 可能滞后，
-    // 这里以 App 页透传的档位为准重建一次，保证收益率基数与盘中一致
-    trading.setDifficulty(this.difficulty);
+    /*
+     * 这里**不能**再调 trading.setDifficulty(...)。
+     *
+     * 那个方法除了改 TradingService，还会写 DifficultyService 并落到
+     * PersistentStorage —— 结算页只是「看结果」，却会顺手把主页的难度选择
+     * 改成本局的档位，玩家回主页看到档位变了，下一局也跟着变了。
+     * 本局的本金早就在 setRules 时算好并存在 trading.initCash 里，
+     * 收益率基数直接用那份值即可，不需要动全局难度。
+     */
     const meta = market.meta;
     if (meta !== null) {
       this.scenarioName = meta.name;
       this.eraText = meta.era;
     }
     this.prices = market.historyPrices();
+    // 多标的：曲线画的是「当前选中」那一只，买卖点也只能标这一只的
+    const activeStock: StockSpec | null = market.activeStock;
+    this.chartStockId = activeStock === null ? '' : activeStock.id;
     const dates: string[] = market.historyDates();
     this.dateIndex = new Map<string, number>();
     for (let i = 0; i < dates.length; i++) {
@@ -116,9 +131,16 @@ export struct ResultView {
       trading.setValuationPrices(map);
     }
     const net: number = trading.netAsset(lastPrice);
-    // 基数用本局难度的初始本金，不用全局默认值
+    /*
+     * 收益率分母 = 本局本金 + 本局追加的保证金。
+     *
+     * 与 TradeView.saveRecord 必须是同一个口径：玩家自掏腰包补过保证金的话，
+     * 只拿 initCash 当分母，收益率会被系统性抬高（补得越多抬得越狠），
+     * 同一条战绩在「结算页」和「战绩列表」里还会显示成两个数。
+     */
     const initCash: number = trading.initCash;
-    const ret: number = (net - initCash) / initCash;
+    const rateBase: number = initCash + trading.injectedTotal;
+    const ret: number = rateBase > 0 ? (net - rateBase) / rateBase : 0;
     this.returnUp = ret >= 0;
     this.retValue = ret;
     this.isBankrupt = net <= 0;
@@ -127,7 +149,8 @@ export struct ResultView {
     this.initText = this.formatMoney(initCash);
     this.drawdownText = `${(trading.maxDrawdown * 100).toFixed(2)}%`;
     this.tradeCountText = `${trading.tradeCount} 笔`;
-    this.winRateText = trading.tradeCount === 0 ? '--' : `${(trading.winRate * 100).toFixed(0)}%`;
+    // 胜率分母是平仓笔数（含平空），不是成交笔数：没平过仓就没有胜率可言
+    this.winRateText = trading.closedCount === 0 ? '--' : `${(trading.winRate * 100).toFixed(0)}%`;
     this.feeText = this.formatMoney(trading.feeTotal);
     this.debtText = this.formatMoney(trading.debt);
     this.interestText = this.formatMoney(trading.debtInterest);
@@ -402,6 +425,13 @@ export struct ResultView {
     const start: number = Math.max(0, this.records.length - MARK_LIMIT);
     for (let i = start; i < this.records.length; i++) {
       const r: TradeRecord = this.records[i];
+      // 只标「这条曲线所属标的」的成交：随机盘里 B 股的买卖点
+      // 按日期找得到位置（两只票共用一条时间轴），但价格对不上，
+      // 画出来就是一堆悬在曲线外的三角
+      const sid: string = r.stockId === undefined ? '' : r.stockId;
+      if (sid !== this.chartStockId) {
+        continue;
+      }
       const idx: number | undefined = this.dateIndex.get(r.date);
       if (idx === undefined || idx < 0 || idx >= n) {
         continue;

@@ -1,10 +1,17 @@
 {
   "app": {
+    /*
+     * 签名配置留空：签名材料是每台机器各自生成的（证书路径、密码都在
+     * DevEco 的本地设置里），不该进仓库。
+     * 因此下面的 product 也**不能**写 "signingConfig": "default" ——
+     * 它指向一个不存在的配置，命令行构建会直接报
+     * "Cannot find signingConfig default"，在 IDE 里则每次同步都提示签名缺失。
+     * 真机调试时由 DevEco「Project Structure → Signing Configs」自动生成。
+     */
     "signingConfigs": [],
     "products": [
       {
         "name": "default",
-        "signingConfig": "default",
         "targetSdkVersion": "6.1.1(24)",
         "compatibleSdkVersion": "6.1.1(24)",
         "runtimeOS": "HarmonyOS",

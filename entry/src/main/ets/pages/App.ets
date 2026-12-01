@@ -89,12 +89,23 @@ struct App {
       this.view = this.settingsFrom;
       return true;
     }
-    if (this.view !== 'home' && this.view !== 'result' && this.view !== 'welcome') {
+    /*
+     * 结算页：返回键回主页，而不是交给系统退出。
+     *
+     * 结算页是「一局刚打完」的位置，玩家按返回的意图几乎一定是
+     * 「回去再来一局」；直接 false 会让整个 App 被关掉，
+     * 刚才那一局的复盘还没看就被弹出去了。
+     */
+    if (this.view === 'result') {
+      this.view = 'home';
+      return true;
+    }
+    if (this.view !== 'home' && this.view !== 'welcome') {
       // 其余二级页面统一退回主页
       this.view = 'home';
       return true;
     }
-    // 主页 / 结算页 / 欢迎页：交给系统，正常退出
+    // 主页 / 欢迎页：交给系统，正常退出
     return false;
   }
 
@@ -154,6 +165,16 @@ struct App {
           onGoRandom: () => {
             this.resume = false;
             this.tradeMode = 'random';
+            /*
+             * 必须把剧本 id 切成随机盘。
+             *
+             * 这个字段不是只给历史剧本用的：TradeView 按它查
+             * lotsForScenario() 决定本局给几手，存档也按它记 scenarioId。
+             * 从 2020 疫情（万点级，3/2/2 手）退出来直接点随机模拟，
+             * 随机盘会沿用「3 手」和疫情剧本的 id —— 本金凭空少一半，
+             * 战绩里也会多出一条挂错名字的记录。
+             */
+            this.tradeId = 'random-live';
             this.view = 'trade';
           },
           onResume: () => {
@@ -267,7 +288,6 @@ struct App {
         ResultView({
           mode: this.tradeMode,
           scenarioId: this.tradeId,
-          difficulty: this.difficulty,
           onBack: () => {
             this.view = this.tradeMode === 'random' ? 'home' : 'history';
           },

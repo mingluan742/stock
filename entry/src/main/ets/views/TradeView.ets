@@ -490,6 +490,11 @@ export struct TradeView {
       }
       this.syncValuationPrices();
       this.bankrupt = AppContext.getTrading().netAsset(this.currentPrice) <= 0;
+      // 恢复出来就是爆仓档的存档，闸门要重新关上（applyLoaded 刚把它打开了）
+      if (this.bankrupt) {
+        AppContext.getTrading().closeTrading();
+        this.closeOrderPanel();
+      }
       AppContext.getTrading().updateNetTracking(this.currentPrice);
       this.syncMarketText();
       this.syncAccount();
@@ -571,7 +576,6 @@ export struct TradeView {
         AppContext.getTrading().setRunCash(snap.initCash);
       }
       AppContext.getTrading().restore(snap.account);
-      this.eventList = [];
       this.stockTabs = market.stocks;
       if (market.stocks.length > 0) {
         this.activeStockId = market.activeStock === null ? market.stocks[0].id : market.activeStock.id;
@@ -581,6 +585,11 @@ export struct TradeView {
       if (bar !== null) {
         this.currentPrice = bar.price;
       }
+      // 曲线与事件列表必须按「已走过的部分」重建：随机盘续档后
+      // 图上是空的、历史现场也是空的，玩家看不出自己上一局打到哪了
+      this.prices = market.historyPrices();
+      this.eventList = [];
+      this.appendEvents(market.eventsPassed());
       this.bankrupt = AppContext.getTrading().netAsset(this.currentPrice) <= 0;
       // 恢复出来就是爆仓档的存档，闸门要重新关上（applyLoaded 刚把它打开了）
       if (this.bankrupt) {
@@ -790,6 +799,17 @@ export struct TradeView {
     this.finished = false;
     this.paused = false;
     this.roundCounted = false;
+    /*
+     * 爆仓 / 强平 / 预警三个标志必须一起复位。
+     *
+     * 上一局如果是「触及强平线 → 强平 → 资不抵债」收场，这三个标志
+     * 会一直是 true：重播时 advanced 的 tick 里 `!this.liquidated` 不成立，
+     * 新一局第一次跌破强平线不会强平；顶部还会挂着上一局的
+     * 「⚠ 已触及维护保证金线」。本金换了、仓位清了，状态却没清零。
+     */
+    this.bankrupt = false;
+    this.liquidated = false;
+    this.warned = false;
     // loadRandom 走 applyLoaded 已经复位过面板；历史剧本走这里，要自己复位
     this.orderExpanded = false;
     this.tradeTip = '';

@@ -29,6 +29,16 @@ export class MarketService {
 
   /** 加载剧本，游标归零 */
   async load(id: string): Promise<void> {
+    /*
+     * 必须先摘掉随机盘的「活市场」状态，再换数据。
+     *
+     * 之前这里只换 data 和 cursor，live / currentStock 原样留着：
+     * 玩家玩过随机盘、回到主页进历史剧本，isLive 仍是 true，
+     * advance() 会继续调 nextDay() 生成新行情，剧本本身的 K 线根本没被读到 ——
+     * 表现就是「选了 1929，价格却是随机数」，而且永远不会结束。
+     */
+    this.live = null;
+    this.currentStock = null;
     this.data = await this.source.loadScenario(id);
     this.cursor = 0;
   }

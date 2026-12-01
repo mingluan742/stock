@@ -110,6 +110,12 @@ export struct RateView {
   private startDate: Date = new Date();
   private endDate: Date = new Date();
   private points: RatePoint[] = [];
+  /**
+   * 加载序号：切货币对 / 切区间会连发多个网络请求，
+   * 先发的可能后到。只认「最后一次发起」的那个结果，
+   * 否则一次快速连点就会把旧标的的数据盖到新标的上。
+   */
+  private loadSeq: number = 0;
   private diff: DifficultyConfig = DifficultyService.get();
   private timer: number = -1;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
@@ -164,8 +170,34 @@ export struct RateView {
     this.interestPaid = 0;
     this.loading = true;
     this.errorText = '';
+    /*
+     * 旧数据必须在 await 之前清掉。
+     *
+     * 不清的话，从 USD 切到 EUR、或从 90 天切到 30 天时，新数据回来之前
+     * 页面还挂着上一组价格：曲线是旧区间、报价是旧标的，玩家能照着
+     * 这个「已经作废的价」点下单，成交价和图上走势对不上。
+     */
+    this.points = [];
+    this.playIndex = 0;
+    this.totalDays = 0;
+    this.rateText = '--';
+    this.changeText = '';
+    this.openText = '--';
+    this.highText = '--';
+    this.lowText = '--';
+    this.volText = '--';
+    this.dateText = '--';
+    this.countText = '0 / 0 天';
+    this.drawChart();
+    this.updatePreview();
+    // 只认最后一次请求：连点货币对时，先发的那个结果必须被丢弃
+    this.loadSeq += 1;
+    const seq: number = this.loadSeq;
     try {
       const s: RateSeries = await RateService.fetch(this.base, this.startDate, this.endDate);
+      if (seq !== this.loadSeq) {
+        return;
+      }
       this.points = s.points;
       this.playIndex = 0;
       this.totalDays = s.points.length;
@@ -173,6 +205,9 @@ export struct RateView {
       this.drawChart();
       this.updatePreview();
     } catch (err) {
+      if (seq !== this.loadSeq) {
+        return;
+      }
       const e = err as Error;
       this.errorText = `数据加载失败：${e.message}`;
       this.points = [];
@@ -181,7 +216,10 @@ export struct RateView {
       this.countText = '';
       this.dateText = '--';
     }
-    this.loading = false;
+    // 过期的请求不能把 loading 关掉：此刻还有新请求在跑
+    if (seq === this.loadSeq) {
+      this.loading = false;
+    }
   }
 
   // ===== 回放控制 =====
@@ -501,6 +539,11 @@ export struct RateView {
 
   /** 开仓 / 同向加仓：dir > 0 做多，dir < 0 做空 */
   doOpen(dir: number): void {
+    // 加载中价格已被清空 / 即将被替换，此时下单等于拿旧价成交
+    if (this.loading) {
+      this.tradeTip = '正在加载新区间，稍等一下再下单';
+      return;
+    }
     const p: number = this.currentPrice();
     if (p <= 0) {
       this.tradeTip = '汇率数据尚未就绪';
