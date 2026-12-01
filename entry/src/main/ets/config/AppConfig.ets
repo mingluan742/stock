@@ -26,6 +26,15 @@ export class AppConfig {
   /** 贷款日利率：年化 8%，按每学期 250 个交易日折算 */
   static readonly DAILY_LOAN_RATE: number = AppConfig.ANNUAL_LOAN_RATE / 250;
 
+  /** ===== 汇率回放（RateView）=====
+   * 汇率页是独立的保证金账户，与股市页共用难度档（本金、杠杆上限、年化利率），
+   * 但**不共用**交易服务：汇率的持仓单位是外币，与股票股数不能混算。
+   */
+  /** 单边手续费率（0.05%），按名义仓位收取，开平各一次 */
+  static readonly FX_FEE_RATE: number = 0.0005;
+  /** 回放节奏：一个 tick 推进一个交易日（不加插值，一下就是一天） */
+  static readonly FX_TICK_MS: number = 1000;
+
   /** 涨（中国配色：红涨） */
   static readonly COLOR_UP: string = '#E64545';
   /** 跌（绿跌） */
