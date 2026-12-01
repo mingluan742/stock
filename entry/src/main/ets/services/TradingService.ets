@@ -370,6 +370,13 @@ export class TradingService {
       if (this.leveragePrincipal + borrowAmt > this.initCash * this.diff.maxDebtMultiple) {
         return Result.fail<Account>('融资金额超出总债务上限');
       }
+      // 净资产已在强平线之下时禁止再加杠杆。
+      // 强平后剩下的现金本来就低于这条线，此时若放行融资买入，
+      // 下一根 K 线会立刻二次强平 —— 玩家反复亏手续费却什么都做不了（绞肉机）。
+      // 自有资金（leverage <= 1）仍然放行：不给杠杆不等于不给翻本机会。
+      if (this.netAsset(price) - fee <= this.liquidateLine) {
+        return Result.fail<Account>(`净资产已低于强平线 ¥${Math.round(this.liquidateLine)}，只能使用自有资金交易`);
+      }
       // 上面三道校验全过之后才记「用过的最高杠杆」。
       // 之前先记账再校验，一笔被拒的融资单也会留下记录，
       // 成就「用过 XX 倍杠杆」与结算页的最高杠杆会双双虚高。

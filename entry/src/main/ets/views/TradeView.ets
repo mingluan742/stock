@@ -895,8 +895,16 @@ export struct TradeView {
     const netNow: number = trading.netAsset(bar.price);
     // 强平线随难度变化（困难档净资产跌到 40% 就会被强平）
     const liquidateLine: number = trading.liquidateLine;
-    // 维护保证金强平：净资产跌破强平线 → 强制平掉全部持仓
-    if (!this.liquidated && !this.bankrupt && netNow <= liquidateLine) {
+    // 维护保证金强平：净资产跌破强平线 → 强制平掉全部持仓。
+    //
+    // 必须同时满足「还有仓位」和「还有负债」：
+    // - 空仓时净值低是既定结果，没有仓位可以平，硬判会每 tick 弹一次
+    //   「仓位已被强制平仓」，而玩家手里根本没有仓位；
+    // - 无负债（1 倍全款）不存在对手方风险，现实券商也不会强平，
+    //   强行平掉只是剥夺了等待反弹的机会。
+    if (!this.liquidated && !this.bankrupt
+      && this.hasAnyPosition() && trading.debt > 0
+      && netNow <= liquidateLine) {
       this.liquidated = true;
       this.warned = true;
       this.liquidateAll(bar.price);

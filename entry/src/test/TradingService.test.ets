@@ -343,6 +343,24 @@ export default function tradingServiceTest() {
       expect(t.winRate).assertEqual(1);
     });
 
+    /*
+     * 净资产已跌破强平线时不允许再用杠杆开新仓：
+     * 强平后剩下的现金本来就低于这条线，放行融资会让下一根 K 线
+     * 立刻二次强平，玩家反复亏手续费却什么都做不了（绞肉机）。
+     * 自有资金（1 倍）仍要放行 —— 不给杠杆不等于不给翻本机会。
+     */
+    it('净资产低于强平线应禁止融资开仓，自有资金仍可买入', 0, () => {
+      const t = newTrading();
+      t.setRules(makeRules(0, 0, 0, false));
+      t.buy(100, 9900, 0, 1);                 // 99 万建仓，剩 1 万现金
+      expect(t.netAsset(4)).assertEqual(49600); // 休闲档强平线 5 万
+      const lev = t.buy(4, 100, 0, 2);
+      expect(lev.ok).assertFalse();
+      expect(lev.message).assertContain('强平线');
+      const cashBuy = t.buy(4, 100, 0, 1);
+      expect(cashBuy.ok).assertTrue();
+    });
+
     it('应按净值峰值跟踪最大回撤', 0, () => {
       const t = newTrading();
       t.setRules(makeRules(0, 0, 0, false));

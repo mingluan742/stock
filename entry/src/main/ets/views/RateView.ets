@@ -338,9 +338,12 @@ export struct RateView {
    * 不能用「本笔保证金亏光」当判据 —— 那样杠杆越高越安全（借得越多、
    * 保证金反而越少就越晚爆），跟难度面板写的「净资产跌破 X%」也对不上。
    * 与股市页同一口径：净资产 = 本局本金 × liquidateRatio。
+   *
+   * 只对有负债的持仓生效：1 倍自有资金不会被券商强平，
+   * 拿同样的线去平它等于凭空制造爆仓。
    */
   checkLiquidation(): void {
-    if (this.tradeShares === 0) {
+    if (this.tradeShares === 0 || this.tradeDebt <= 0) {
       return;
     }
     const line: number = this.diff.initCash * this.diff.liquidateRatio;
@@ -596,6 +599,13 @@ export struct RateView {
     const maxDebt: number = this.diff.initCash * this.diff.maxDebtMultiple;
     if (this.tradeDebt + borrow > maxDebt) {
       this.tradeTip = `融资后总负债将超过上限 ¥${this.fmtMoney(maxDebt)}，请降低杠杆或保证金`;
+      return;
+    }
+    // 净资产已跌破强平线时不再放行融资：下一 tick 就会被强平，
+    // 除了多付一笔手续费什么也得不到。自有资金（1 倍）仍然可以开仓。
+    const line: number = this.diff.initCash * this.diff.liquidateRatio;
+    if (borrow > 0 && this.equity() - fee <= line) {
+      this.tradeTip = `净资产已低于强平线 ¥${this.fmtMoney(line)}，只能使用自有资金交易`;
       return;
     }
     const q: number = notional / p;
