@@ -643,6 +643,17 @@ export struct TradeView {
     } else {
       AppContext.getTrading().reset();
     }
+    /*
+     * 把「开局第一天」的日期落位。
+     *
+     * reset() 会把 lastDate 清空，而只有 newDay() 才会写它；
+     * 成交流水记的正是 lastDate。不补这一下，开局当天买的那一笔
+     * date 就是空串 —— 复盘页按日期定位买卖点永远找不到它，
+     * 流水那一列也只有一个空白。此时债务为 0，newDay 不会计息。
+     */
+    if (startBar !== null) {
+      AppContext.getTrading().newDay(startBar.date);
+    }
     // 多标的：注册独立记账并选中第一只
     const stocks: StockSpec[] = market.stocks;
     this.stockTabs = stocks;
@@ -789,6 +800,10 @@ export struct TradeView {
       AppContext.getTrading().setRules(market.rules, rp, rl);
     } else {
       AppContext.getTrading().reset();
+    }
+    // 同 applyLoaded：重播后第一天的成交也要有日期可记
+    if (rb !== null) {
+      AppContext.getTrading().newDay(rb.date);
     }
     this.prices = [];
     const bar: KLine | null = market.currentBar;
@@ -2140,7 +2155,10 @@ export struct TradeView {
             if (this.warned && !this.bankrupt) {
               Text(this.liquidated
                 ? '⚠ 已触及维护保证金线，仓位被强制平仓'
-                : `⚠ 接近爆仓（净资产低于 ${Math.round(AppContext.getTrading().initCash * this.diff.warnRatio)}），已自动暂停`)
+                // 这里必须引用真正的判定线（强平线 × 追缴倍数），
+                // warnRatio 是早期方案的遗留字段，并不参与任何判定，
+                // 拿它算出来的金额和实际触发点对不上
+                : `⚠ 接近爆仓（净资产已低于追缴线 ${Math.round(AppContext.getTrading().liquidateLine * MARGIN_CALL_RATIO)}），已自动暂停`)
                 .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.WARN)
                 .margin({ top: 2 })
