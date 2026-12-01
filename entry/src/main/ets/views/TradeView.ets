@@ -40,6 +40,9 @@ const MARGIN_CALL_TARGET: number = 1.35;
  */
 const MARGIN_LOT_BUFFER: number = 1.05;
 
+/** 随机盘保留的历史消息条数上限（活市场永不落幕，不设上限会一直涨） */
+const RANDOM_EVENT_KEEP: number = 60;
+
 /** 平仓比例快捷键：f 为占可平股数的比例，1 即全部 */
 interface CloseTick {
   label: string;
@@ -146,6 +149,14 @@ export struct TradeView {
   @State bankrupt: boolean = false;
   /** 已触发爆仓预警（净资产跌破预警线，自动暂停） */
   @State warned: boolean = false;
+  /**
+   * 当前净资产是否仍在追缴线之下（每次 syncAccount 重算）。
+   *
+   * 不能拿 `warned` 当这个判据：它只在强平那一刻置 true，
+   * 结果「净资产已低于追缴线」这行提示被塞在 liquidated 的三元里，
+   * 玩家永远只能看到强平那一句。
+   */
+  @State nearCall: boolean = false;
   /** 已触发维护保证金强平 */
   @State liquidated: boolean = false;
 
@@ -753,13 +764,22 @@ export struct TradeView {
     }
   }
 
-  /** 把事件加入列表：历史剧本累积保留；随机盘改为右上角弹窗，5 秒后自动消失 */
+  /** 把事件加入列表：历史剧本累积保留；随机盘弹快讯，但同样保留历史 */
   appendEvents(events: ScenarioEvent[]): void {
     if (events.length === 0) {
       return;
     }
     if (this.mode === 'random') {
-      // 快讯条：只显示最新一条消息，5 秒后回到等待态
+      /*
+       * 快讯条只展示最新一条，但历史消息必须真的留下来。
+       * 续档时是拿 eventsPassed() 一次性补喂的 ——
+       * 如果只「闪一下最后一条」，等于这段历史根本没恢复，
+       * 玩家回看时只看得到一条 5 秒后消失的提示。
+       */
+      this.eventList = this.eventList.concat(events);
+      if (this.eventList.length > RANDOM_EVENT_KEEP) {
+        this.eventList = this.eventList.slice(this.eventList.length - RANDOM_EVENT_KEEP);
+      }
       const last: ScenarioEvent = events[events.length - 1];
       this.newsText = `${last.title}：${last.desc}`;
       if (this.newsTimer >= 0) {
@@ -914,21 +934,11 @@ export struct TradeView {
       this.showTip('净资产归零，已爆仓（负债已核销）');
       SaveService.clear();
     }
-    // 追缴保证金提醒：净资产跌破「强平线 × 1.30」就暂停并问要不要补。
-    // 用 <= 而不是区间判断 —— 一根 K 线可能直接从 1.2 倍砸到强平线以下，
-    // 区间判断会让玩家连提示都看不到就被强平。
-    const callLine: number = liquidateLine * MARGIN_CALL_RATIO;
-    if (!this.bankrupt && !this.marginCallShown && this.marginCallArmed && netNow <= callLine) {
-      this.marginCallShown = true;
-      this.marginCallArmed = false;
-      this.openMarginCall(netNow, liquidateLine);
-      return;
-    }
-    // 回升到安全区就复位：下一轮下跌重新具备提醒资格（每局不限次数）
-    if (this.marginCallShown && netNow > callLine) {
-      this.marginCallShown = false;
-      this.marginCallArmed = true;
-    }
+    // 追缴保证金的判定这次不再写在这里。
+    // 它必须等本 tick 的强平 / 爆仓分支把仓位和债务重置完之后再判，
+    // 否则拿的是平仓前的净值 —— 仓位已清零、债务已结清，
+    // 仍然会弹一次「请追加保证金」，而且弹窗里的数字全对不上。
+    // 具体见本函数末尾的 checkMarginCall()。
     if (market.finished) {
       this.finished = true;
       this.stopPlay();
@@ -950,6 +960,46 @@ export struct TradeView {
     if (this.tickCount % 5 === 0) {
       this.saveSnapshot();
     }
+    // 放在最后：此时仓位、债务、结算状态都已经定型，净值读数才是真的
+    this.checkMarginCall(bar.price, liquidateLine);
+  }
+
+  /**
+   * 追缴保证金提醒（每 tick 结束时判定）。
+   *
+   * 三件事必须一起做对，否则就是「每 0.5~1.2 秒弹一次」的死循环：
+   *
+   * 1. 净值要按**当前真实状态**重算。强平分支执行完时，本 tick 开头算的
+   *    netNow 已经是历史读数（仓位清零、债务结清后的净值高得多），
+   *    继续拿它比追缴线就是凭一个已经不存在的风险去提醒。
+   * 2. 已经强平 / 爆仓 / 局终就不再问 —— 没有仓位可以补救了。
+   * 3. 玩家点「放弃」后**不能**立刻复位开关。净值仍在线下，
+   *    下一个 tick 会原样再触发一次。改成「回到线上才复位」：
+   *    一段下跌只提醒一次，反弹回来再跌才会再提醒。
+   */
+  checkMarginCall(price: number, liquidateLine: number): void {
+    const t = AppContext.getTrading();
+    if (this.bankrupt || this.liquidated || this.finished || t.isClosed()) {
+      return;
+    }
+    const net: number = t.netAsset(price);
+    const callLine: number = liquidateLine * MARGIN_CALL_RATIO;
+    if (net > callLine) {
+      // 回升到安全区：下一轮下跌重新具备提醒资格
+      if (this.marginCallShown) {
+        this.marginCallShown = false;
+        this.marginCallArmed = true;
+      }
+      return;
+    }
+    if (this.marginCallShown || !this.marginCallArmed) {
+      return;
+    }
+    this.marginCallShown = true;
+    this.marginCallArmed = false;
+    this.warned = true;
+    // 用刚算出的净值，而不是本 tick 开头的旧读数
+    this.openMarginCall(net, liquidateLine);
   }
 
   /** 组装成就判定上下文 */
@@ -973,6 +1023,7 @@ export struct TradeView {
       tradeCount: trading.tradeCount,
       buyCount: trading.buyCount,
       sellCount: trading.sellCount,
+      closedCount: trading.closedCount,
       winRate: trading.winRate,
       maxLeverage: trading.maxLeverageUsed,
       totalBorrowed: trading.totalBorrowed
@@ -1119,6 +1170,8 @@ export struct TradeView {
     }
     const net: number = t.netAsset(this.currentPrice);
     this.netText = `${net < 0 ? '-' : ''}${this.formatMoney(Math.abs(net))}`;
+    // 追缴线是「强平线 × 追缴倍数」，与 onTick 的判定同源，避免两处口径不一致
+    this.nearCall = net > 0 && net <= t.liquidateLine * MARGIN_CALL_RATIO;
     this.debtText = this.formatMoney(t.debt);
     this.feeText = this.formatMoney(t.feeTotal);
     this.loanAvailText = this.formatMoney(t.loanAvailable);
@@ -1274,11 +1327,13 @@ export struct TradeView {
    * 打开追缴提醒：暂停行情并算好需要补多少。
    *
    * 补仓金额 = 「强平线 × 1.35」- 当前净资产。
-   * 先拿可用余额去补；余额不够就把差额写进 shortage，按钮改成置灰并提示，
-   * 但仍然让玩家看到「还差多少」—— 比直接不弹窗更透明。
+   *
+   * 这里补的钱是**外部注资**（injectCash：加现金、不记负债），
+   * 所以不能用 `t.cash` 判断「够不够」—— 满仓临近强平的人可用余额本来就是 0，
+   * 按余额拦会让按钮永远置灰，弹窗等于只能点「放弃」。
+   * 只有注资真的被服务端拒绝时，才把原因写进 shortage。
    */
   openMarginCall(netNow: number, liquidateLine: number): void {
-    const t = AppContext.getTrading();
     this.stopPlay();
     this.paused = true;
     this.progressText = '⚠ 保证金不足';
@@ -1287,23 +1342,16 @@ export struct TradeView {
     const target: number = liquidateLine * MARGIN_CALL_TARGET;
     const need: number = Math.max(0, Math.ceil(target - netNow));
     this.marginCallNeed = need;
-    const cash: number = t.cash;
-    this.marginCallShortage = cash < need
-      ? `可用余额 ¥${this.formatMoney(cash)}，还差 ¥${this.formatMoney(need - cash)}`
-      : '';
+    this.marginCallShortage = '';
     this.showMarginCall = true;
   }
 
-  /** 确认追加保证金：从可用余额划拨，净资产随之上升 */
+  /** 确认追加保证金：从场外注资，净资产随之上升（不计负债、不产生利息） */
   confirmMarginCall(): void {
     const t = AppContext.getTrading();
     const need: number = this.marginCallNeed;
     if (need <= 0) {
       this.dismissMarginCall(true);
-      return;
-    }
-    if (t.cash < need) {
-      this.marginCallShortage = `可用余额不足，还差 ¥${this.formatMoney(need - t.cash)}`;
       return;
     }
     const r: Result<Account> = t.injectCash(need);
@@ -1315,10 +1363,10 @@ export struct TradeView {
     this.injectedSynced = t.injectedTotal;
     this.showMarginCall = false;
     this.marginCallShortage = '';
-    // 补齐后净资产已回到触发线之上，重新具备提醒资格。
-    // 但这里**不**复位 marginCallShown —— 否则行情若继续下跌、
-    // 下一根 K 线又跌破触发线，会立刻再弹一次，玩家来不及反应。
-    // 让 onTick 里的「回升复位」判断去处理就行。
+    // 补齐后净资产已回到触发线之上。
+    // 这里**不**强行复位开关：交给 checkMarginCall 的「回升复位」判断，
+    // 万一补完仍在追缴线下方（补的只是差额，行情又跌），
+    // 也需要等下一次真正回升才能再次提醒，否则又是连弹。
     this.syncAccount();
     this.saveSnapshot();
     this.showTip(`已追加保证金 ¥${this.formatMoney(need)}，本局继续`);
@@ -1334,16 +1382,16 @@ export struct TradeView {
    * - resumed=true：已经处理完了（金额为 0 之类），维持现状
    * - resumed=false：玩家选择「放弃」，继续跑行情，真跌到强平线就强平
    *
-   * 关键：放弃**不会**关掉提醒。规则是「每局只要到达这条线就提醒」，
-   * 若放弃后永久闭嘴，玩家在强平前就再没有任何补仓机会了。
-   * 这里把 armed / shown 一起放开，行情继续后就能再次提醒 ——
-   * 因为 startPlay 后要等下一根 K 线才可能再次触发，不会连弹。
+   * 「放弃」后**不复位** marginCallShown：净值还在追缴线下方，
+   * 一复位下一个 tick 就会原样再触发一次，变成每 0.5~1.2 秒一个弹窗、
+   * 根本没法操作。改成等净值回升到线上由 checkMarginCall 复位 ——
+   * 规则变成「一段下跌只提醒一次，反弹后再跌才会再提醒」。
    */
   dismissMarginCall(resumed: boolean = false): void {
     this.showMarginCall = false;
     this.marginCallShortage = '';
-    if (!resumed) {
-      // 允许行情继续走后再次提醒（每局不限次数）
+    if (resumed) {
+      // 已处理完，允许后续重新提醒
       this.marginCallShown = false;
       this.marginCallArmed = true;
     }
@@ -2152,16 +2200,36 @@ export struct TradeView {
               .fontWeight(FontWeight.Bold)
               .fontColor(this.warned ? AppConfig.WARN : AppConfig.COLOR_TEXT)
               .margin({ top: 4 })
-            if (this.warned && !this.bankrupt) {
-              Text(this.liquidated
-                ? '⚠ 已触及维护保证金线，仓位被强制平仓'
-                // 这里必须引用真正的判定线（强平线 × 追缴倍数），
-                // warnRatio 是早期方案的遗留字段，并不参与任何判定，
-                // 拿它算出来的金额和实际触发点对不上
-                : `⚠ 接近爆仓（净资产已低于追缴线 ${Math.round(AppContext.getTrading().liquidateLine * MARGIN_CALL_RATIO)}），已自动暂停`)
-                .fontSize(AppConfig.FS_CAPTION)
-                .fontColor(AppConfig.WARN)
-                .margin({ top: 2 })
+            if (!this.bankrupt && (this.liquidated || this.nearCall)) {
+              Row() {
+                Text(this.liquidated
+                  ? '⚠ 已触及维护保证金线，仓位被强制平仓'
+                  // nearCall 是每次 syncAccount 重算的实时状态：
+                  // 只有它能在「还没被强平」时把这行显示出来。
+                  // 判定线必须引用真正的公式（强平线 × 追缴倍数），
+                  // warnRatio 是早期方案的遗留字段，不参与任何判定。
+                  : `⚠ 净资产已低于追缴线 ¥${this.formatMoney(AppContext.getTrading().liquidateLine * MARGIN_CALL_RATIO)}`)
+                  .fontSize(AppConfig.FS_CAPTION)
+                  .fontColor(AppConfig.WARN)
+                  .layoutWeight(1)
+                if (this.nearCall && !this.liquidated) {
+                  // 「放弃」之后不会再自动弹窗（否则就是每 tick 一次），
+                  // 这里留一个手动入口，想补的时候随时能补
+                  Button('追加 ›')
+                    .height(22)
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.WARN)
+                    .backgroundColor(Color.Transparent)
+                    .padding({ left: 6, right: 0 })
+                    .onClick(() => {
+                      const t = AppContext.getTrading();
+                      this.openMarginCall(t.netAsset(this.currentPrice), t.liquidateLine);
+                    })
+                }
+              }
+              .width('100%')
+              .margin({ top: 2 })
+              .alignItems(VerticalAlign.Center)
             }
 
             Row() {
@@ -2402,6 +2470,13 @@ export struct TradeView {
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
+                if (this.eventList.length > 0) {
+                  // 快讯只露最新一条，这里给出累计条数，
+                  // 让玩家知道之前的消息确实存着（复盘列表里能回看）
+                  Text(`${this.eventList.length} 条`)
+                    .fontSize(AppConfig.FS_CAPTION)
+                    .fontColor(AppConfig.GRAY_TERTIARY)
+                }
               }
               .width('100%')
               .padding({ left: 10, right: 10, top: 8, bottom: 8 })
@@ -3642,6 +3717,13 @@ export struct TradeView {
               .margin({ top: 6 })
               .padding({ left: 4, right: 4 })
 
+            Text('追加的钱从场外注入，不计入负债、不产生利息')
+              .fontSize(AppConfig.FS_CAPTION)
+              .fontColor(AppConfig.GRAY_TERTIARY)
+              .textAlign(TextAlign.Center)
+              .margin({ top: 4 })
+              .padding({ left: 4, right: 4 })
+
             // 三条关键数字
             Column() {
               Row() {
@@ -3718,7 +3800,7 @@ export struct TradeView {
 
             Button(this.marginCallShortage === ''
               ? `追加 ¥${this.formatMoney(this.marginCallNeed)}`
-              : '余额不足，无法补仓')
+              : '暂时无法追加')
               .width('100%')
               .height(46)
               .fontSize(AppConfig.FS_TITLE)

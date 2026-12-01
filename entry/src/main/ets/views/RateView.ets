@@ -118,6 +118,8 @@ export struct RateView {
   private loadSeq: number = 0;
   private diff: DifficultyConfig = DifficultyService.get();
   private timer: number = -1;
+  /** 打开日期弹层前是否在播：取消时不动，确认后数据回来再接着播 */
+  private resumeAfterPicker: boolean = false;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
 
@@ -219,6 +221,11 @@ export struct RateView {
     // 过期的请求不能把 loading 关掉：此刻还有新请求在跑
     if (seq === this.loadSeq) {
       this.loading = false;
+      // 日期弹层打开前行情是播着的，选完日期接着播（数据已就绪才能起定时器）
+      if (this.resumeAfterPicker) {
+        this.resumeAfterPicker = false;
+        this.startPlay();
+      }
     }
   }
 
@@ -313,13 +320,20 @@ export struct RateView {
     }
   }
 
-  /** 保证金被浮亏 + 利息吃光 → 强制平仓 */
+  /**
+   * 强制平仓：净资产跌破本档强平线。
+   *
+   * 不能用「本笔保证金亏光」当判据 —— 那样杠杆越高越安全（借得越多、
+   * 保证金反而越少就越晚爆），跟难度面板写的「净资产跌破 X%」也对不上。
+   * 与股市页同一口径：净资产 = 本局本金 × liquidateRatio。
+   */
   checkLiquidation(): void {
     if (this.tradeShares === 0) {
       return;
     }
-    if (this.tradeMargin + this.pnlValue() <= 0) {
-      this.settleAll('保证金亏光，已强制平仓');
+    const line: number = this.diff.initCash * this.diff.liquidateRatio;
+    if (this.equity() <= line) {
+      this.settleAll('净资产跌破强平线，已强制平仓');
     }
   }
 
@@ -560,6 +574,18 @@ export struct RateView {
     }
     const notional: number = m * this.leverage;
     const fee: number = notional * AppConfig.FX_FEE_RATE;
+    /*
+     * 总债务上限（与股市页同口径）。
+     * 不设上限时，困难档 50 倍杠杆能把单笔融资顶到上千万，
+     * 而汇率的日内波动只有千分之几、强平又来得慢，
+     * 这笔钱几乎是无风险套利 —— 难度档写得再狠也白写。
+     */
+    const borrow: number = notional - m;
+    const maxDebt: number = this.diff.initCash * this.diff.maxDebtMultiple;
+    if (this.tradeDebt + borrow > maxDebt) {
+      this.tradeTip = `融资后总负债将超过上限 ¥${this.fmtMoney(maxDebt)}，请降低杠杆或保证金`;
+      return;
+    }
     const q: number = notional / p;
     const signed: number = dir > 0 ? q : -q;
     const old: number = this.tradeShares;
@@ -696,6 +722,11 @@ export struct RateView {
     this.pickerIsStart = isStart;
     this.pickerDate = isStart ? this.startDate : this.endDate;
     this.pickTip = '';
+    // 日期弹层铺满全屏、行情还在下面跳：先暂停，
+    // 否则玩家选日期的十几秒里可能已经被强平了。
+    // 记住原来是否在播，取消后恢复原状态。
+    this.resumeAfterPicker = this.playing;
+    this.pausePlay();
     this.pickerOpen = true;
   }
 
@@ -1668,6 +1699,7 @@ export struct RateView {
                 .padding(8)
                 .onClick(() => {
                   this.pickerOpen = false;
+                  this.resumeAfterPicker = false;
                 })
               Blank()
               Text(this.pickerIsStart ? '选择开始日期' : '选择结束日期')

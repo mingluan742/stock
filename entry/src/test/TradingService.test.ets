@@ -317,13 +317,30 @@ export default function tradingServiceTest() {
       expect(t.tradeRecords[1].realized).assertEqual(2000);
     });
 
-    it('胜率应按盈利卖出笔数统计', 0, () => {
+    it('胜率应按已结转盈亏的笔数统计', 0, () => {
       const t = newTrading();
       t.setRules(makeRules(0, 0, 0, false));
       t.buy(100, 200, 0);
       t.sell(120, 100, 0);   // 盈利
       t.sell(90, 100, 0);    // 亏损
       expect(t.winRate).assertEqual(0.5);
+    });
+
+    /*
+     * 做空局的胜率：开空（卖）不算一笔「已结转盈亏」，
+     * 平空（买回）才算。旧统计只数 side === '卖'，
+     * 于是纯做空的局分母永远为 0、胜率恒显示 0%，
+     * 而「6 笔开空 + 1 笔平仓」又会被算成 100%。
+     */
+    it('平空应计入胜率分母，开空不应计入', 0, () => {
+      const t = newTrading();
+      t.setRules(makeRules(0, 0, 0, true));
+      t.sell(200, 100, 0);   // 开空：realized = 0
+      expect(t.closedCount).assertEqual(0);
+      expect(t.winRate).assertEqual(0);
+      t.buy(150, 100, 0);    // 平空（买回），盈利 5000
+      expect(t.closedCount).assertEqual(1);
+      expect(t.winRate).assertEqual(1);
     });
 
     it('应按净值峰值跟踪最大回撤', 0, () => {

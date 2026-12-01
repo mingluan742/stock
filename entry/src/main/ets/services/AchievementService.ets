@@ -254,7 +254,10 @@ export class AchievementService {
       return c.tradeCount >= 20;
     }
     if (id === 'win-70') {
-      return c.sellCount >= 5 && c.winRate >= 0.7;
+      // 分母必须是平仓笔数（含平空），与 TradingService.winRate 同一口径。
+      // 用 sellCount 会出现两个方向相反的错：
+      // 纯做空的局卖单为 0 → 永远拿不到；6 笔开空 + 1 笔平仓 → 假 100% 直接解锁。
+      return c.closedCount >= 5 && c.winRate >= 0.7;
     }
     if (id === 'rich') {
       return c.netAsset >= init * 1.5;

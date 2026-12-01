@@ -54,6 +54,8 @@ export struct ResultView {
   @State returnUp: boolean = true;
   @State netText: string = '--';
   @State initText: string = '--';
+  /** 本金卡片的标题：有追加保证金时改成「本金+追加」 */
+  @State initLabel: string = '初始资金';
   @State drawdownText: string = '0.00%';
   @State tradeCountText: string = '0';
   @State winRateText: string = '--';
@@ -107,16 +109,42 @@ export struct ResultView {
       this.scenarioName = meta.name;
       this.eraText = meta.era;
     }
-    this.prices = market.historyPrices();
-    // 多标的：曲线画的是「当前选中」那一只，买卖点也只能标这一只的
+    this.records = trading.tradeRecords;
+    /*
+     * 曲线画哪一只：
+     * - 历史剧本只有一只，就是它；
+     * - 随机盘优先画「成交最多」的那只。之前取的是「最后选中」的股票，
+     *   玩家在结算前随手切一下标，复盘曲线和「同期标的」就换了一只，
+     *   同一局的结论每次打开都可能不同。
+     */
     const activeStock: StockSpec | null = market.activeStock;
-    this.chartStockId = activeStock === null ? '' : activeStock.id;
+    let pick: string = activeStock === null ? '' : activeStock.id;
+    if (market.stocks.length > 1) {
+      const counts: Record<string, number> = {};
+      for (const r of this.records) {
+        const id: string = r.stockId === undefined ? '' : r.stockId;
+        if (id !== '') {
+          counts[id] = (counts[id] === undefined ? 0 : counts[id]) + 1;
+        }
+      }
+      let best: number = 0;
+      for (const st of market.stocks) {
+        const c: number = counts[st.id] === undefined ? 0 : counts[st.id];
+        if (c > best) {
+          best = c;
+          pick = st.id;
+        }
+      }
+      // prices / dates 取的是「当前选中」标的，必须先切换再读
+      market.selectStock(pick);
+    }
+    this.chartStockId = pick;
+    this.prices = market.historyPrices();
     const dates: string[] = market.historyDates();
     this.dateIndex = new Map<string, number>();
     for (let i = 0; i < dates.length; i++) {
       this.dateIndex.set(dates[i], i);
     }
-    this.records = trading.tradeRecords;
 
     const lastPrice: number = this.prices.length > 0 ? this.prices[this.prices.length - 1] : 0;
     // 多标的：按各股票最新价设置估值（合并净资产才准确）
@@ -146,7 +174,12 @@ export struct ResultView {
     this.isBankrupt = net <= 0;
     this.returnText = `${ret >= 0 ? '+' : ''}${(ret * 100).toFixed(2)}%`;
     this.netText = `${net < 0 ? '-' : ''}${this.formatMoney(Math.abs(net))}`;
-    this.initText = this.formatMoney(initCash);
+    this.initText = trading.injectedTotal > 0
+      // 收益率的分母是「本金 + 追加」，这里只写本金就会出现
+      // 「初始 20 万、净 24 万，收益率却只有 8%」的对不上
+      ? `${this.formatMoney(initCash)} + 追加 ${this.formatMoney(trading.injectedTotal)}`
+      : this.formatMoney(initCash);
+    this.initLabel = trading.injectedTotal > 0 ? '本金 + 追加保证金' : '初始资金';
     this.drawdownText = `${(trading.maxDrawdown * 100).toFixed(2)}%`;
     this.tradeCountText = `${trading.tradeCount} 笔`;
     // 胜率分母是平仓笔数（含平空），不是成交笔数：没平过仓就没有胜率可言
@@ -428,8 +461,10 @@ export struct ResultView {
       // 只标「这条曲线所属标的」的成交：随机盘里 B 股的买卖点
       // 按日期找得到位置（两只票共用一条时间轴），但价格对不上，
       // 画出来就是一堆悬在曲线外的三角
+      // 旧存档的流水没有 stockId（'' 表示升级前写入），一律画在当前曲线上；
+      // 只有「明确属于别的标的」才跳过
       const sid: string = r.stockId === undefined ? '' : r.stockId;
-      if (sid !== this.chartStockId) {
+      if (sid !== '' && sid !== this.chartStockId) {
         continue;
       }
       const idx: number | undefined = this.dateIndex.get(r.date);
@@ -503,7 +538,7 @@ export struct ResultView {
               .margin({ top: 2 })
             Row() {
               Column() {
-                Text('初始资金')
+                Text(this.initLabel)
                   .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.COLOR_SUB)
                 Text(this.initText)

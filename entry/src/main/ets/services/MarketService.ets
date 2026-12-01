@@ -43,8 +43,16 @@ export class MarketService {
     this.cursor = 0;
   }
 
-  /** 直接载入一份现成的剧本数据（随机模拟使用） */
+  /**
+   * 直接载入一份现成的剧本数据。
+   *
+   * 与 load() 一样，换数据前必须先摘掉活市场：`isLive` 是看 `live !== null`
+   * 而不是看 data，留着旧实例会让 advance() 继续走随机生成、
+   * 完全忽略刚载入的这份数据（表现为「载入了剧本，价格却还是随机数」）。
+   * 需要活市场的场景请走 loadLive()。
+   */
   loadData(data: ScenarioData): void {
+    this.live = null;
     this.data = data;
     this.cursor = 0;
     this.currentStock = data.stocks === undefined || data.stocks.length === 0 ? null : data.stocks[0];

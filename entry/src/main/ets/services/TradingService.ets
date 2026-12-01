@@ -653,14 +653,20 @@ export class TradingService {
     return n;
   }
 
-  /** 实时更新净值峰值与最大回撤（每个交易日调用） */
+  /**
+   * 实时更新净值峰值与最大回撤（每个交易日调用）。
+   *
+   * 回撤封顶 100%：净资产为负时 (peak - net) / peak 会超过 1，
+   * 结算页就会显示「最大回撤 137%」——回撤的定义是「从峰值跌到归零」，
+   * 亏掉的钱再多也只能亏完本金。
+   */
   updateNetTracking(price: number): void {
     const net: number = this.netAsset(price);
     if (this.peakNetValue === 0 || net > this.peakNetValue) {
       this.peakNetValue = net;
     }
     if (this.peakNetValue > 0) {
-      const dd: number = (this.peakNetValue - net) / this.peakNetValue;
+      const dd: number = Math.min(1, (this.peakNetValue - net) / this.peakNetValue);
       if (dd > this.maxDrawdownValue) {
         this.maxDrawdownValue = dd;
       }

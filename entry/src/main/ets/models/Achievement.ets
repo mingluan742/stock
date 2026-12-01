@@ -57,6 +57,14 @@ export interface AchievementContext {
   buyCount: number;
   /** 卖出笔数 */
   sellCount: number;
+  /**
+   * 平仓笔数（含平多、平空与强平），胜率的分母。
+   *
+   * 与 sellCount 不是一回事：纯做空的局可能一笔卖单都没有，
+   * 但确实结转过盈亏。胜率相关成就必须用这个当门槛，
+   * 否则「6 笔开空 + 1 笔平仓」就能刷出 100% 胜率成就。
+   */
+  closedCount: number;
   /** 胜率 0~1 */
   winRate: number;
   /** 本局用过的最高杠杆倍数 */
