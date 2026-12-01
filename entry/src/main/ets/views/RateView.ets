@@ -869,7 +869,7 @@ export struct RateView {
               Text(q.label)
                 .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(this.activeDays === q.days ? AppConfig.COLOR_TEXT : AppConfig.GRAY_SECONDARY)
-                .backgroundColor(this.activeDays === q.days ? AppConfig.LIGHT_ACCENT : AppConfig.COLOR_TEXT)
+                .backgroundColor(this.activeDays === q.days ? AppConfig.LIGHT_ACCENT : AppConfig.LIGHT_CARD)
                 .borderRadius(AppConfig.RADIUS_SM)
                 .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                 .stateStyles({
@@ -895,7 +895,7 @@ export struct RateView {
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_TEXT)
               .padding({ left: 10, right: 10, top: 7, bottom: 7 })
-              .backgroundColor(AppConfig.COLOR_TEXT)
+              .backgroundColor(AppConfig.LIGHT_CARD)
               .borderRadius(AppConfig.RADIUS_SM)
               .stateStyles({
                 pressed: {
@@ -915,7 +915,7 @@ export struct RateView {
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.COLOR_TEXT)
               .padding({ left: 10, right: 10, top: 7, bottom: 7 })
-              .backgroundColor(AppConfig.COLOR_TEXT)
+              .backgroundColor(AppConfig.LIGHT_CARD)
               .borderRadius(AppConfig.RADIUS_SM)
               .stateStyles({
                 pressed: {
