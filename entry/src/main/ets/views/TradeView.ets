@@ -31,6 +31,15 @@ const MARGIN_CALL_RATIO: number = 1.30;
  */
 const MARGIN_CALL_TARGET: number = 1.35;
 
+/**
+ * 自动填保证金时给「一手成本」留的余量。
+ *
+ * 若按一手成本原值填，价格只要涨 1 元，previewQty 就从 100 股掉到 99 股（0 手），
+ * 又触发一次「不足一手」——输入框会天天跳。留 5% 缓冲后，
+ * 要涨 5% 以上才会重新触发，频率降到可接受。
+ */
+const MARGIN_LOT_BUFFER: number = 1.05;
+
 /** 平仓比例快捷键：f 为占可平股数的比例，1 即全部 */
 interface CloseTick {
   label: string;
@@ -142,6 +151,15 @@ export struct TradeView {
 
   // 下单面板（常驻，不再用弹层）
   @State marginText: string = '100000';
+  /**
+   * 上一次由程序自动写入的保证金金额（-1 = 没有自动填过）。
+   *
+   * 用途只有一个：判断输入框里那个数还是不是「系统给的」。
+   * 价格天天在涨，一手成本跟着涨，写死的保证金会突然买不到一手；
+   * 但玩家自己手输的数字不能被系统悄悄改掉 —— 所以只在
+   * 「仍是自动值 且 已买不到一手」时兜底重填。
+   */
+  private autoMarginValue: number = -1;
   @State notionalText: string = '0';
   @State feePreviewText: string = '0';
   @State riskText: string = '--';
@@ -816,6 +834,8 @@ export struct TradeView {
     trading.updateNetTracking(bar.price);
     this.syncMarketText();
     this.syncAccount();
+    // 价格涨了会让「刚够一手」的保证金失效，这里按当前价兜一次
+    this.autoFitMargin();
     this.chart?.redraw();
     const netNow: number = trading.netAsset(bar.price);
     // 强平线随难度变化（困难档净资产跌到 40% 就会被强平）
@@ -1323,6 +1343,8 @@ export struct TradeView {
     const rate: number = this.currentFeeRate();
     const maxMargin: number = t.cash / (1 + this.leverage * rate);
     this.marginText = `${Math.max(0, Math.floor(maxMargin))}`;
+    // 玩家主动按了 MAX，不再让系统按一手成本去改它
+    this.autoMarginValue = -1;
     this.tradeTip = '';
     this.updatePreview();
   }
@@ -1332,6 +1354,8 @@ export struct TradeView {
     this.leverage = Math.max(1, Math.min(Math.round(v), this.diff.maxLeverage));
     this.tradeTip = '';
     this.updatePreview();
+    // 降低杠杆会抬高一手成本，可能立刻买不动了；抬高则不触发
+    this.autoFitMargin();
   }
 
   parseMargin(): number {
@@ -1378,7 +1402,8 @@ export struct TradeView {
    * 本金现在按手数给（10/5/3 手），但「本金 10%」在点位高的剧本里
    * 可能还不到一手成本：2020 疫情困难档本金 886 万、一手 295 万，
    * 10% 只有 88 万，沿用旧逻辑照样提示「不足一手」。
-   * 所以这里按一手成本兜底，取「本金 10%」与「一手成本」的较大值。
+   * 所以这里按一手成本兜底，取「本金 10%」与「一手成本 × 1.05」的较大值。
+   * 1.05 的余量见 MARGIN_LOT_BUFFER：不留余量的话价格涨一点就又会掉回「不足一手」。
    */
   resetOrderPanel(): void {
     const cash: number = AppContext.getTrading().cash;
@@ -1388,13 +1413,48 @@ export struct TradeView {
     const price: number = this.currentPrice;
     if (price <= 0 || cash <= 0) {
       this.marginText = `${Math.max(0, Math.round(cash * 0.1))}`;
+      this.autoMarginValue = -1; // 行情没就绪，不参与自动校正
       this.updatePreview();
       return;
     }
     const oneLot: number = price * 100 * (1 + this.currentFeeRate());
-    const target: number = Math.max(cash * 0.1, oneLot);
+    const target: number = Math.max(cash * 0.1, oneLot * MARGIN_LOT_BUFFER);
     // 向上取整：小于一手成本一点点，previewQty 就会算成 99 股 → 0 手
-    this.marginText = `${Math.min(cash, Math.ceil(target))}`;
+    const v: number = Math.min(cash, Math.ceil(target));
+    this.marginText = `${v}`;
+    this.autoMarginValue = v;
+    this.updatePreview();
+  }
+
+  /**
+   * 行情推进后校正保证金。
+   *
+   * 保证金填的是「金额」，而一手成本 = 价格 × 100 会随行情上涨；
+   * 进局时刚好够一手的那个数，价格一涨就买不动了 ——
+   * 表现就是「股市一涨，立刻又提示不足一手」。
+   *
+   * 所以每个 tick 检查一次：只要输入框里还是系统给的数（玩家没手动改），
+   * 且当前已买不到一手、现金却买得起，就按当前价重新兜到一手。
+   * 玩家手输过的数字一律不动，避免「改了我填的数」。
+   */
+  autoFitMargin(): void {
+    if (this.autoMarginValue < 0) {
+      return;
+    }
+    if (Math.abs(this.parseMargin() - this.autoMarginValue) >= 0.5) {
+      return; // 已被玩家改成别的数，交给玩家自己决定
+    }
+    if (this.previewQty() > 0) {
+      return; // 还买得到，不动
+    }
+    const need: number = this.minMarginOneLot();
+    const cash: number = AppContext.getTrading().cash;
+    if (need <= 0 || cash < need) {
+      return; // 现金真的不够一手，交给 orderBlockReason 说清楚
+    }
+    const v: number = Math.min(cash, Math.ceil(need * MARGIN_LOT_BUFFER));
+    this.marginText = `${v}`;
+    this.autoMarginValue = v;
     this.updatePreview();
   }
 
