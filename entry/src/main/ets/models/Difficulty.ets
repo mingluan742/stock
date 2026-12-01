@@ -30,8 +30,17 @@ export interface DifficultyConfig {
   tagline: string;
   /** 每推进一个交易日的间隔（毫秒） */
   tickMs: number;
-  /** 初始虚拟本金 */
+  /**
+   * 兜底初始本金：只在拿不到剧本起点价时使用（预览器、无行情）。
+   * 真实对局的本金由「起点价 × 100 股 × initLots」算出，见 lotsForScenario()。
+   */
   initCash: number;
+  /**
+   * 本档给几手本金（1 手 = 100 股）。
+   * 剧本点位差得很远：1929 道指 381 点、2020 疫情 29551 点，
+   * 固定本金必然出现「一手都买不起」，所以改成按手数反推本金。
+   */
+  initLots: number;
   /** 杠杆倍数上限 */
   maxLeverage: number;
   /**
@@ -66,6 +75,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     // 1.2 秒一天：足够看完一根 K 线再决定要不要动手
     tickMs: 1200,
     initCash: 1000000,
+    initLots: 10,
     maxLeverage: 10,
     loanAllowed: true,
     maxLoanMultiple: 3,
@@ -81,6 +91,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     // 0.78 秒一天：目前全项目的默认节奏，老存档按这一档恢复
     tickMs: 780,
     initCash: 500000,
+    initLots: 5,
     maxLeverage: 20,
     loanAllowed: true,
     maxLoanMultiple: 2,
@@ -96,6 +107,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     // 0.49 秒一天：一根 K 线在眼前一闪而过，靠预判而不是计算
     tickMs: 490,
     initCash: 200000,
+    initLots: 3,
     // 杠杆给到 50 倍，但强平线同时抬到 40%，是一把双刃刀
     maxLeverage: 50,
     // 困难档**禁止借款**：只剩自有资金和杠杆融资两条路。
@@ -119,4 +131,33 @@ export function difficultyAt(index: number): DifficultyConfig {
     return DIFFICULTIES[DIFF_NORMAL];
   }
   return DIFFICULTIES[index];
+}
+
+/**
+ * 万点级剧本：指数点位过万，1 手（100 股）成本上百万。
+ * 按 10/5/3 手给本金，2020 疫情要 2955 万，数字大得脱离直觉，
+ * 所以这两个剧本单独降到 3/2/2 手。
+ *
+ * 判定依据是「一手成本 > 100 万」，对应点位 > 10000：
+ * 2008 次贷 14369 点、2020 疫情 29551 点。
+ * 新增剧本时若点位也过万，记得把 id 加进这里。
+ */
+export const LARGE_INDEX_SCENARIOS: string[] = ['crisis-2008', 'covid-2020'];
+
+/** 万点级剧本的手数：休闲 3 / 标准 2 / 困难 2 */
+export const LOTS_LARGE_INDEX: number[] = [3, 2, 2];
+
+/**
+ * 本局该给几手。
+ *
+ * @param scenarioId 剧本 id（随机盘传 'random-live' 之类，不在万点级名单里，按常规手数）
+ * @param diffIndex  难度序号
+ */
+export function lotsForScenario(scenarioId: string, diffIndex: number): number {
+  const large: boolean = LARGE_INDEX_SCENARIOS.indexOf(scenarioId) >= 0;
+  const table: number[] = large ? LOTS_LARGE_INDEX : [DIFFICULTIES[0].initLots, DIFFICULTIES[1].initLots, DIFFICULTIES[2].initLots];
+  if (diffIndex < 0 || diffIndex >= table.length) {
+    return table[DIFF_NORMAL];
+  }
+  return table[diffIndex];
 }

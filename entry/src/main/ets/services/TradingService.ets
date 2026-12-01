@@ -52,6 +52,16 @@ export class TradingService {
   private account: Account = new Account(AppConfig.INIT_CASH);
   /** 本局难度参数（初始本金、利息、杠杆与借款上限都从这里取） */
   private diff: DifficultyConfig = DifficultyService.get();
+  /**
+   * 本局实际本金。
+   *
+   * 为什么不能直接用 diff.initCash：剧本点位差得远（1929 道指 381 点、
+   * 2020 疫情 29551 点），一手成本从 3.8 万到 295 万，固定本金必然
+   * 出现「一手都买不起」。真实本金 = 起点价 × 100 股 × 本档手数，
+   * 在 setRules 时算好，强平线 / 债务上限 / 借款额度 / 收益率分母
+   * 全部改成以它为准。
+   */
+  private runCash: number = 0;
   private rules: MarketRuleConfig = { priceLimit: 0, tPlus: 0, feeRate: 0, shortSell: false };
   /** 单标的模式的当日买入股数（T+1 用） */
   private todayBought: number = 0;
@@ -144,9 +154,27 @@ export class TradingService {
   }
 
   /** 切换剧本规则并重置账户 */
-  setRules(rules: MarketRuleConfig): void {
+  /**
+   * 设定本局规则并重建账户。
+   *
+   * @param startPrice 剧本起点价；给了就按「价格 × 100 股 × lots」算本局本金
+   * @param lots       本档给几手；0 表示拿不到行情，回落到 diff.initCash
+   */
+  setRules(rules: MarketRuleConfig, startPrice: number = 0, lots: number = 0): void {
     this.rules = rules;
+    if (startPrice > 0 && lots > 0) {
+      this.runCash = startPrice * 100 * lots;
+    } else {
+      this.runCash = this.diff.initCash;
+    }
     this.reset();
+  }
+
+  /** 按存档里的本金恢复：老存档没有这个字段时保持 setRules 算出的值 */
+  setRunCash(v: number): void {
+    if (v > 0) {
+      this.runCash = v;
+    }
   }
 
   /**
@@ -198,7 +226,7 @@ export class TradingService {
       return Result.fail<Account>(`超出可借额度（剩余 ${Math.round(this.loanAvailable)}）`);
     }
     // 与杠杆融资共用同一总债务上限，避免两套额度叠加出超额负债
-    if (this.debt + amount > this.diff.initCash * this.diff.maxDebtMultiple) {
+    if (this.debt + amount > this.initCash * this.diff.maxDebtMultiple) {
       return Result.fail<Account>('借款后总债务超出上限');
     }
     this.account.cash += amount;
@@ -318,7 +346,7 @@ export class TradingService {
       // 总债务上限的基数只能算「杠杆融资」那部分：
       // 用 this.debt（含普通借款与利息）会把已借的周转资金重复计入，
       // 还款时又会出现「还了钱却还是不给融资」的错位
-      if (this.leveragePrincipal + borrowAmt > this.diff.initCash * this.diff.maxDebtMultiple) {
+      if (this.leveragePrincipal + borrowAmt > this.initCash * this.diff.maxDebtMultiple) {
         return Result.fail<Account>('融资金额超出总债务上限');
       }
       this.account.cash += borrowAmt;
@@ -642,9 +670,9 @@ export class TradingService {
     return this.diff.annualRate / 250;
   }
 
-  /** 当前难度的初始本金 —— 收益率、预警线、强平线都以它为基数 */
+  /** 本局实际本金 —— 收益率、预警线、强平线、债务上限都以它为基数 */
   get initCash(): number {
-    return this.diff.initCash;
+    return this.runCash > 0 ? this.runCash : this.diff.initCash;
   }
 
   /** 当前难度的杠杆上限 */
@@ -654,12 +682,12 @@ export class TradingService {
 
   /** 当前难度的爆仓预警线（金额） */
   get warnLine(): number {
-    return this.diff.initCash * this.diff.warnRatio;
+    return this.initCash * this.diff.warnRatio;
   }
 
   /** 当前难度的强制平仓线（金额） */
   get liquidateLine(): number {
-    return this.diff.initCash * this.diff.liquidateRatio;
+    return this.initCash * this.diff.liquidateRatio;
   }
 
   /** 最近一次还款实际扣款金额（界面提示用） */
@@ -679,8 +707,8 @@ export class TradingService {
     if (!this.diff.loanAllowed) {
       return 0;
     }
-    const byLoanQuota: number = this.diff.initCash * this.diff.maxLoanMultiple - this.loanPrincipal;
-    const byDebtCap: number = this.diff.initCash * this.diff.maxDebtMultiple - this.debt;
+    const byLoanQuota: number = this.initCash * this.diff.maxLoanMultiple - this.loanPrincipal;
+    const byDebtCap: number = this.initCash * this.diff.maxDebtMultiple - this.debt;
     const left: number = Math.min(byLoanQuota, byDebtCap);
     return left > 0 ? left : 0;
   }
@@ -822,11 +850,11 @@ export class TradingService {
     return paid;
   }
 
-  /** 重开剧本时重置账户（本金跟随当前难度） */
+  /** 重开剧本时重置账户（本金 = 本局按起点价算出的 runCash） */
   reset(): void {
     // 新一局必须把交易闸门重新打开，否则重开会一直下不了单
     this.closed = false;
-    this.account = new Account(this.diff.initCash);
+    this.account = new Account(this.initCash);
     this.todayBought = 0;
     this.lastDate = '';
     this.feeTotalValue = 0;

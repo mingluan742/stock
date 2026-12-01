@@ -40,6 +40,11 @@ export interface AchievementContext {
   bankrupt: boolean;
   /** 当前净资产 */
   netAsset: number;
+  /**
+   * 本局本金。「赚 50%」「亏一半」这类阈值必须按本局本金判，
+   * 不能用难度档的固定值 —— 剧本点位不同，本金能差几十倍。
+   */
+  initCash: number;
   /** 当前价（计算持仓相关） */
   price: number;
   /** 持仓股数，负数为空头 */

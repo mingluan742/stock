@@ -118,7 +118,9 @@ export struct DifficultyPanel {
         Row() {
           Text('初始本金').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
           Blank()
-          Text(this.wan(this.cur().initCash))
+          // 本金按剧本起点价 × 手数算：1929 道指 381 点只要 38 万，
+          // 2020 疫情 29551 点要 886 万，固定写「100 万」进局就对不上
+          Text(`约 ${this.cur().initLots} 手`)
             .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
             .fontColor(AppConfig.LIGHT_TEXT)
         }
@@ -163,7 +165,7 @@ export struct DifficultyPanel {
         Row() {
           Text('周转借款').fontSize(AppConfig.FS_CAPTION).fontColor(AppConfig.LIGHT_SUB)
           Blank()
-          Text(this.cur().loanAllowed ? `可借 ${this.wan(this.cur().initCash * this.cur().maxLoanMultiple)}` : '禁止')
+          Text(this.cur().loanAllowed ? `可借本金的 ${this.cur().maxLoanMultiple} 倍` : '禁止')
             .fontSize(AppConfig.FS_CAPTION).fontWeight(FontWeight.Medium)
             .fontColor(this.cur().loanAllowed ? AppConfig.LIGHT_TEXT : AppConfig.COLOR_UP)
         }

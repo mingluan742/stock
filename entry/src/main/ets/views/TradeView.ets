@@ -11,7 +11,7 @@ import { KLine } from '../models/KLine';
 import { RoundRecord } from '../models/Record';
 import { ScenarioData, StockSpec } from '../models/Scenario';
 import { ScenarioEvent } from '../models/ScenarioEvent';
-import { DIFF_NORMAL, DifficultyConfig, difficultyAt } from '../models/Difficulty';
+import { DIFF_NORMAL, DifficultyConfig, difficultyAt, lotsForScenario } from '../models/Difficulty';
 import { DifficultyService } from '../services/DifficultyService';
 
 /** 杠杆刻度标签（必须在 1~MAX_LEVERAGE 之间，用于按真实比例排布） */
@@ -454,6 +454,10 @@ export struct TradeView {
       }
       const market = AppContext.getMarket();
       market.setCursor(snap.cursor);
+      // 本金随存档恢复；旧存档没这个字段时，沿用 setRules 按本剧本重算的值
+      if (snap.initCash !== undefined) {
+        AppContext.getTrading().setRunCash(snap.initCash);
+      }
       AppContext.getTrading().restore(snap.account);
       this.prices = market.historyPrices();
       const bar: KLine | null = market.currentBar;
@@ -471,6 +475,8 @@ export struct TradeView {
       AppContext.getTrading().updateNetTracking(this.currentPrice);
       this.syncMarketText();
       this.syncAccount();
+      // 恢复后的现金来自存档，不是按新剧本重算的本金，面板要按它重填
+      this.resetOrderPanel();
       this.chart?.redraw();
     } catch (err) {
       const e = err as Error;
@@ -496,6 +502,7 @@ export struct TradeView {
         cursor: market.dayIndex,
         totalDays: market.totalDays,
         account: AppContext.getTrading().snapshot(),
+        initCash: AppContext.getTrading().initCash,
         savedAt: new Date().toISOString(),
         difficulty: this.diff.id,
         live: live.serialize()
@@ -511,6 +518,7 @@ export struct TradeView {
       cursor: market.dayIndex,
       totalDays: market.totalDays,
       account: AppContext.getTrading().snapshot(),
+      initCash: AppContext.getTrading().initCash,
       savedAt: new Date().toISOString(),
       difficulty: this.diff.id
     };
@@ -540,6 +548,10 @@ export struct TradeView {
       AppContext.getMarket().loadLive(m);
       this.applyLoaded();
       const market = AppContext.getMarket();
+      // 本金随存档恢复；旧存档没这个字段时，沿用 setRules 按本剧本重算的值
+      if (snap.initCash !== undefined) {
+        AppContext.getTrading().setRunCash(snap.initCash);
+      }
       AppContext.getTrading().restore(snap.account);
       this.eventList = [];
       this.stockTabs = market.stocks;
@@ -560,6 +572,8 @@ export struct TradeView {
       AppContext.getTrading().updateNetTracking(this.currentPrice);
       this.syncMarketText();
       this.syncAccount();
+      // 恢复后的现金来自存档，不是按新剧本重算的本金，面板要按它重填
+      this.resetOrderPanel();
       this.chart?.redraw();
       this.startPlay();
     } catch (err) {
@@ -586,10 +600,19 @@ export struct TradeView {
   /** 剧本载入后的页面初始化（历史与随机共用） */
   applyLoaded(): void {
     const market = AppContext.getMarket();
-    // 每一局都是独立账户：先按本剧本规则重置
+    /*
+     * 每一局都是独立账户：先按本剧本规则重置。
+     *
+     * 本金不再取难度档那个固定值，而是「起点价 × 100 股 × 本档手数」——
+     * 剧本点位从 381 到 29551，固定本金必然出现「一手都买不起」。
+     * 万点级剧本（2008 / 2020）手数单独降到 3/2/2，避免本金上千万。
+     */
     const rules = market.rules;
+    const startBar: KLine | null = market.currentBar;
+    const startPrice: number = startBar === null ? 0 : startBar.price;
+    const lots: number = lotsForScenario(this.scenarioId, DifficultyService.getIndex());
     if (rules !== null) {
-      AppContext.getTrading().setRules(rules);
+      AppContext.getTrading().setRules(rules, startPrice, lots);
     } else {
       AppContext.getTrading().reset();
     }
@@ -647,6 +670,8 @@ export struct TradeView {
     AppContext.getTrading().updateNetTracking(this.currentPrice);
     this.syncMarketText();
     this.syncAccount();
+    // 面板要在账户就绪后重置：保证金依赖当前现金与一手成本
+    this.resetOrderPanel();
     this.chart?.redraw();
     this.startPlay();
   }
@@ -728,7 +753,16 @@ export struct TradeView {
     }
     const market = AppContext.getMarket();
     market.restart();
-    AppContext.getTrading().reset();
+    // 重播也走 setRules：玩家可能刚在主页改了难度，手数要跟着重算，
+    // 直接 reset 会沿用上一局的本金
+    const rb: KLine | null = market.currentBar;
+    const rp: number = rb === null ? 0 : rb.price;
+    const rl: number = lotsForScenario(this.scenarioId, DifficultyService.getIndex());
+    if (market.rules !== null) {
+      AppContext.getTrading().setRules(market.rules, rp, rl);
+    } else {
+      AppContext.getTrading().reset();
+    }
     this.prices = [];
     const bar: KLine | null = market.currentBar;
     if (bar !== null) {
@@ -757,6 +791,8 @@ export struct TradeView {
     AppContext.getAchievements().startSession();
     this.syncMarketText();
     this.syncAccount();
+    // 重播后本金可能随难度变了，保证金要按新现金重算一次
+    this.resetOrderPanel();
     this.chart?.redraw();
     this.startPlay();
   }
@@ -875,6 +911,7 @@ export struct TradeView {
       finished: this.finished,
       bankrupt: this.bankrupt,
       netAsset: trading.netAsset(price),
+      initCash: trading.initCash,
       price: price,
       shares: trading.shares(this.stockId()),
       maxDrawdown: trading.maxDrawdown,
@@ -1333,6 +1370,32 @@ export struct TradeView {
       return 0;
     }
     return this.currentPrice * 100 * (1 / this.leverage + this.currentFeeRate());
+  }
+
+  /**
+   * 进新一局时把保证金填成「至少够开 1 手」。
+   *
+   * 本金现在按手数给（10/5/3 手），但「本金 10%」在点位高的剧本里
+   * 可能还不到一手成本：2020 疫情困难档本金 886 万、一手 295 万，
+   * 10% 只有 88 万，沿用旧逻辑照样提示「不足一手」。
+   * 所以这里按一手成本兜底，取「本金 10%」与「一手成本」的较大值。
+   */
+  resetOrderPanel(): void {
+    const cash: number = AppContext.getTrading().cash;
+    this.closeQtyText = '';
+    this.tradeTip = '';
+    this.leverage = 1;
+    const price: number = this.currentPrice;
+    if (price <= 0 || cash <= 0) {
+      this.marginText = `${Math.max(0, Math.round(cash * 0.1))}`;
+      this.updatePreview();
+      return;
+    }
+    const oneLot: number = price * 100 * (1 + this.currentFeeRate());
+    const target: number = Math.max(cash * 0.1, oneLot);
+    // 向上取整：小于一手成本一点点，previewQty 就会算成 99 股 → 0 手
+    this.marginText = `${Math.min(cash, Math.ceil(target))}`;
+    this.updatePreview();
   }
 
   /** 按钮里的股数文案：上万改成「万」，否则「平多 19800 股」会被按钮挤断 */
@@ -1799,7 +1862,7 @@ export struct TradeView {
 
   /** 快捷借款金额：本金 × 比例，向下取整到 1 万 */
   quickLoanValue(ratio: number): number {
-    const raw: number = this.diff.initCash * ratio;
+    const raw: number = AppContext.getTrading().initCash * ratio;
     return Math.max(10000, Math.floor(raw / 10000) * 10000);
   }
 
@@ -1997,7 +2060,7 @@ export struct TradeView {
             if (this.warned && !this.bankrupt) {
               Text(this.liquidated
                 ? '⚠ 已触及维护保证金线，仓位被强制平仓'
-                : `⚠ 接近爆仓（净资产低于 ${Math.round(this.diff.initCash * this.diff.warnRatio)}），已自动暂停`)
+                : `⚠ 接近爆仓（净资产低于 ${Math.round(AppContext.getTrading().initCash * this.diff.warnRatio)}），已自动暂停`)
                 .fontSize(AppConfig.FS_CAPTION)
                 .fontColor(AppConfig.WARN)
                 .margin({ top: 2 })

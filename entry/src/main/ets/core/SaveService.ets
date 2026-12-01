@@ -11,6 +11,12 @@ export interface SaveSnapshot {
   cursor: number;
   totalDays: number;
   account: AccountSnapshot;
+  /**
+   * 本局本金。收益率、强平线、债务上限都以它为分母。
+   * 本金现在按「剧本起点价 × 手数」算，不再等于难度档固定值，
+   * 所以必须随存档一起存；旧存档没有这个字段时按当前剧本重算。
+   */
+  initCash?: number;
   savedAt: string;
   /** 本局难度 id（easy / normal / hard）；旧存档缺失时按标准档恢复 */
   difficulty?: string;

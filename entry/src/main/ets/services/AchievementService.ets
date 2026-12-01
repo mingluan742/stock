@@ -220,9 +220,9 @@ export class AchievementService {
   }
 
   private evaluate(id: string, c: AchievementContext): boolean {
-    // 成就阈值必须跟随本局本金：否则硬核档（20 万）赢到 30 万也拿不到「第一个百万」，
-    // 而休闲档（100 万）轻飘飘就触发了 —— 两头都不合理
-    const init: number = DifficultyService.get().initCash;
+    // 成就阈值必须跟随本局本金：否则硬核档赢到 30 万也拿不到「第一个百万」，
+    // 而 2020 疫情那种万点级剧本几千本金轻飘飘就触发了 —— 两头都不合理
+    const init: number = c.initCash > 0 ? c.initCash : DifficultyService.get().initCash;
     if (id === 'first-buy') {
       return c.buyCount >= 1;
     }

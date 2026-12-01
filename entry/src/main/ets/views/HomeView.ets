@@ -97,14 +97,12 @@ export struct HomeView {
 
   /**
    * 难度卡片里那句「共用」说明。
-   * 刻意写上了汇率这一档的本金：玩家改完难度能立刻对上数字，
-   * 不用先点进汇率页才发现本金变了。
+   * 本金不再是一个固定数：剧本点位不同，同样「几手」对应的钱差几十倍，
+   * 所以这里只说手数，具体金额进局后按起点价算。
    */
   sharedHint(): string {
-    const cash: number = DIFFICULTIES[this.difficultyIndex].initCash;
-    const wan: number = cash / 10000;
-    const cashText: string = wan % 1 === 0 ? `${wan} 万` : `${wan.toFixed(1)} 万`;
-    return `历史剧本 · 随机模拟 · 汇率走势共用这一档，本金 ${cashText}`;
+    const lots: number = DIFFICULTIES[this.difficultyIndex].initLots;
+    return `历史剧本 · 随机模拟共用这一档，本金按剧本起点价给 ${lots} 手`;
   }
 
   /** 读取存档摘要（主界面每次重新显示都会刷新） */

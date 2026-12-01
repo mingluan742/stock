@@ -362,7 +362,7 @@ export struct HelpView {
                   .fontWeight(FontWeight.Medium)
                   .fontColor(AppConfig.LIGHT_TEXT)
                 Blank()
-                Text(`本金 ${wan(d.initCash)}`)
+                Text(`本金约 ${d.initLots} 手`)
                   .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.LIGHT_SUB)
               }
@@ -389,6 +389,14 @@ export struct HelpView {
         .width('100%')
         .backgroundColor(AppConfig.LIGHT_CARD)
         .borderRadius(AppConfig.RADIUS_MD)
+
+        // 本金为什么每局不同：剧本点位差几十倍，固定金额必然出现「一手都买不起」
+        Text('本金按剧本起点价折算：1 手 = 100 股，点位越高本金越大。1929 道指 381 点约 38 万，2020 疫情 29551 点约 886 万；2008、2020 这类万点级剧本手数减半，避免本金上千万。')
+          .fontSize(AppConfig.FS_CAPTION)
+          .fontColor(AppConfig.GRAY_TERTIARY)
+          .lineHeight(17)
+          .width('100%')
+          .margin({ top: 8 })
 
         Text('数据为教学演示，非精确历史行情，也不构成投资建议。')
           .fontSize(AppConfig.FS_CAPTION)
