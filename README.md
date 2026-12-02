@@ -129,8 +129,8 @@ Key 只保存在本机（PersistentStorage），代码中不内置任何密钥�
 | 工程版本 | v4.9.8（versionCode 4009008） |
 | Git 仓库 | https://github.com/mingluan742/stock |
 | 分支 | `main` |
-| 最终 commit（完整哈希） | `5434a8f7694f6a43763453545ca9332b5f3398e5`（v4.9.8 交付定稿，2026-12-02） |
-| 源码定稿时间 | 2026-12-02 00:12 |
+| 最终 commit（完整哈希） | `04e8558053598c191bc21a937ef78bf6c4fc40ee`（v4.9.8 交付定稿，2026-12-02） |
+| 源码定稿时间 | 2026-12-02 21:29 |
 | 构建产物 | `entry/build/default/outputs/default/entry-default-unsigned.hap`（未签名，安装前需在 DevEco 中开启自动签名） |
 
 重新构建：
