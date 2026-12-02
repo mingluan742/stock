@@ -145,6 +145,15 @@ export struct TradeView {
   @State debtText: string = '0';
   @State feeText: string = '0';
   @State loanAvailText: string = '0';
+  /**
+   * 当前是否有负债（含杠杆融资），每次 syncAccount 重算。
+   *
+   * debtText 是格式化后的字符串，拿 `'0.00'` 判断不可靠，所以单独存一个布尔。
+   * 困难档关闭的是「周转借款」，不是杠杆融资：用杠杆买入同样会记下
+   * leveragePrincipal 并按日计息，那笔钱必须留出口还掉，
+   * 否则玩家只能等平仓或被强平，利息白白吃掉净资产。
+   */
+  @State hasDebt: boolean = false;
   @State sellableText: string = '0 股';
   @State bankrupt: boolean = false;
   /** 已触发爆仓预警（净资产跌破预警线，自动暂停） */
@@ -3229,25 +3238,28 @@ export struct TradeView {
             })
         }
 
-        // 资金卡（周转小金库）
-        // 禁止借款的档位（困难）整张卡不渲染：既没有借款入口，也不留还款入口。
-        // 这一档从一开始就没有周转负债，多一个"仅可还款"只会让人困惑。
-        if (this.diff.loanAllowed) {
+        // 资金卡（周转小金库 / 还款入口）
+        // 允许借款的档位始终显示；禁止借款的档位（困难）只在有负债时显示。
+        // 困难档关掉的是「周转借款」，杠杆融资照样会记负债并按日计息，
+        // 把这些全部藏起来，借了杠杆的玩家就再也进不了面板，只能等平仓或被强平。
+        if (this.diff.loanAllowed || this.hasDebt) {
           Row() {
             Column() {
-              Text('周转资金')
+              Text(this.diff.loanAllowed ? '周转资金' : '融资负债')
                 .fontSize(AppConfig.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(AppConfig.COLOR_TEXT)
-              Text(`可借额度 ${this.loanAvailText} · 年化 ${Math.round(this.diff.annualRate * 100)}% 复利`)
+              Text(this.diff.loanAllowed
+                ? `可借额度 ${this.loanAvailText} · 年化 ${Math.round(this.diff.annualRate * 100)}% 复利`
+                : `待还 ${this.debtText} · 本档不开放借款`)
                 .fontSize(AppConfig.FS_CAPTION)
-                .fontColor(AppConfig.GRAY_TERTIARY)
+                .fontColor(this.diff.loanAllowed ? AppConfig.GRAY_TERTIARY : AppConfig.DEBT)
                 .margin({ top: 2 })
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
             Blank()
-            Text('借款 / 还款 ›')
+            Text(this.diff.loanAllowed ? '借款 / 还款 ›' : '还款 ›')
               .fontSize(AppConfig.FS_CAPTION)
               .fontColor(AppConfig.LIGHT_ACCENT)
               .padding({ left: 10, right: 6, top: 8, bottom: 8 })
@@ -3267,7 +3279,6 @@ export struct TradeView {
           .backgroundColor(AppConfig.LIGHT_CARD)
           .borderRadius(AppConfig.RADIUS_LG)
           .border({ width: 1, color: AppConfig.LINE })
-            .border({ width: 1, color: AppConfig.LINE })
         }
 
         Text('这是模拟游戏，不构成任何投资建议。')
@@ -3455,7 +3466,7 @@ export struct TradeView {
                   .fontSize(AppConfig.FS_BODY)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(AppConfig.DEBT)
-                Text('困难难度关闭周转借款，仓位只能靠自己那 20 万。已产生的负债仍可正常归还。')
+                Text('困难难度关闭周转借款，加仓只能用自有资金或融资杠杆。已产生的负债（含融资）随时可结清。')
                   .fontSize(AppConfig.FS_CAPTION)
                   .fontColor(AppConfig.GRAY_TERTIARY)
                   .lineHeight(17)
