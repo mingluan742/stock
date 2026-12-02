@@ -1209,6 +1209,9 @@ export struct TradeView {
     this.nearCall = this.hasAnyPosition()
       && net > 0 && net <= t.liquidateLine * MARGIN_CALL_RATIO;
     this.debtText = this.formatMoney(t.debt);
+    // 有无负债决定困难档要不要露出还款卡：0.5 元以下按无负债处理，
+    // 四舍五入后就是 0，不值得为几毛钱留一个入口。
+    this.hasDebt = t.debt > 0.5;
     this.feeText = this.formatMoney(t.feeTotal);
     this.loanAvailText = this.formatMoney(t.loanAvailable);
     this.sellableText = `${t.sellableShares(sid)} 股`;
