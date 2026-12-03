@@ -18,6 +18,7 @@ AIGC:
 ## 快速开始
 
 - 开发工具：DevEco Studio（SDK 6.1.1 / API 24）
+- **路径要求**：工程必须位于纯英文路径（如 `D:\stocklab`）。hvigor 对项目路径做白名单校验，路径中含中文或 `+` 会直接报 `00306003 Invalid project path`，构建无法开始
 - 用 DevEco Studio 打开本仓库根目录（即含 `AppScope`、`entry` 的工程根，clone 到哪就在哪），等待 Sync 完成
 - 连接模拟器或真机运行 `entry` 模块
 - 预览器只能调静态样式：`pages/App.ets` 的状态机在预览器里可以点击，但走势图是自定义组件内嵌 Canvas，预览器不渲染、会是一片空白，看图必须上模拟器或真机
